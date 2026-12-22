@@ -87,6 +87,18 @@ await Promise.all([
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.insertText", { text: "phone" });
     await until("soft keyboard", () => seen.one === "phone");
+    const hold = async (x, y) => {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await page.waitForTimeout(700);
+      await page.screenshot({ path: join(shots, "web-menu.png") });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    await hold(30, one[1]);
+    await page.touchscreen.tap(80, one[1] - 40); // Copy
+    await page.touchscreen.tap(...many);
+    await hold(...many);
+    await page.touchscreen.tap(30, 68); // Paste
+    await until("edit menu", () => seen.many === "phone");
     const touch = (type, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: list[0], y }] });
     await touch("touchStart", 440);
     for (let y = 430; y >= 250; y -= 20) { await touch("touchMove", y); await page.waitForTimeout(8); }

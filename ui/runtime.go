@@ -64,6 +64,7 @@ type Core struct {
 	insets         [4]float64 // see setInsets
 	inputEpoch     int        // see window.Input
 	touch          touchState
+	menu           editMenu
 }
 
 type hostState struct {

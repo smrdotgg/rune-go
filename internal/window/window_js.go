@@ -30,6 +30,7 @@ type webWindow struct {
 	clip        string
 	input       Input
 	composing   bool
+	pasting     bool     // clip holds what the user is pasting
 	copyKey     bool     // a copy shortcut is being handled
 	copying     bool     // clip is for the coming copy event
 	touch       js.Value // identifier of the finger being followed
@@ -297,7 +298,9 @@ func (x *webWindow) listen() {
 			if MacKeys() {
 				mods = Mods{Super: true}
 			}
+			x.pasting = true
 			x.send(Event{Kind: Key, Key: "v", Mods: mods})
+			x.pasting = false
 			return true
 		})
 	}
@@ -516,9 +519,27 @@ func (x *webWindow) Copy(s string) {
 	x.copying = false
 }
 
-// Paste implements [Window]. A page sees the clipboard only when the user pastes, which comes
-// first as an event.
-func (x *webWindow) Paste() string { return x.clip }
+// Paste implements [Window]. After the browser's own paste event the text is here already;
+// otherwise the browser must be asked, and the text arrives later as if typed.
+func (x *webWindow) Paste() string {
+	if x.pasting {
+		return x.clip
+	}
+	c := global.Get("navigator").Get("clipboard")
+	if !c.Truthy() || !c.Get("readText").Truthy() {
+		return x.clip
+	}
+	var got js.Func
+	got = js.FuncOf(func(_ js.Value, args []js.Value) any {
+		got.Release()
+		if len(args) > 0 && args[0].Type() == js.TypeString && args[0].String() != "" {
+			x.send(Event{Kind: Insert, Text: strings.ReplaceAll(args[0].String(), "\r\n", "\n")})
+		}
+		return nil
+	})
+	ignoreFailure(c.Call("readText").Call("then", got))
+	return ""
+}
 
 // Present implements [Window].
 func (x *webWindow) Present(rgba []byte, w, h, x0, y0, x1, y1 int) {

@@ -124,6 +124,7 @@ func (c *Core) paint() {
 		r := c.raised[i]
 		c.paintNode(r.n, r.t, view, true, r.fade)
 	}
+	c.paintMenu(view)
 }
 
 func (c *Core) prune(n *node) {

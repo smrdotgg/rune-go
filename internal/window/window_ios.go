@@ -4,7 +4,7 @@ package window
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
-#cgo LDFLAGS: -framework UIKit -framework QuartzCore -framework IOSurface -framework CoreGraphics
+#cgo LDFLAGS: -framework Foundation -framework UIKit -framework QuartzCore -framework IOSurface -framework CoreGraphics
 #include <stdlib.h>
 #include "host_ios.h"
 */

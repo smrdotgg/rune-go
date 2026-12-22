@@ -465,6 +465,7 @@ func (c *Core) moveFocus(back bool) {
 // app's own handler, and last the built-in behaviour. It reports whether anything used it.
 func (c *Core) Key(ev KeyEvent) bool {
 	c.refresh()
+	c.closeMenu()
 	if ev.Key == "Escape" && (c.pointer.drag != nil || c.pointer.pressed != nil) {
 		c.CancelPointer()
 		return true

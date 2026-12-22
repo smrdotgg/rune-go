@@ -304,3 +304,51 @@ func TestMacEditingKeys(t *testing.T) {
 		t.Errorf("⌘⌫ left %q", got)
 	}
 }
+
+func TestTouchEditMenu(t *testing.T) {
+	rt := NewRuntime(&world{edit: NewTextEdit("copy me")}, func(w *world, _ *Cx) *El {
+		return Col(TextInput(&w.edit).Key("in").Mt(100).W(200).H(30))
+	}, 300, 300, Env{})
+	rt.Frame(0)
+	hold := func(x, y float64) {
+		rt.TouchDown(x, y)
+		for range 40 {
+			rt.Frame(1.0 / 60)
+		}
+		rt.TouchUp(x, y)
+		rt.Frame(1.0 / 60)
+	}
+	choose := func(label string) {
+		t.Helper()
+		for _, it := range rt.menu.items {
+			if it.label == label {
+				x, y := (it.rect.X0+it.rect.X1)/2, (it.rect.Y0+it.rect.Y1)/2
+				rt.TouchDown(x, y)
+				rt.TouchUp(x, y)
+				rt.Frame(1.0 / 60)
+				return
+			}
+		}
+		t.Errorf("no %q in %v", label, rt.menu.items)
+	}
+	hold(10, 115)
+	if got := rt.State.edit.Selected(); got != "copy" {
+		t.Errorf("holding selected %q", got)
+	}
+	choose("Copy")
+	if rt.menu.field != nil {
+		t.Error("the menu stayed open")
+	}
+	rt.Key(KeyEvent{Key: "End"})
+	hold(190, 115)
+	choose("Select All")
+	choose("Cut")
+	if got := rt.State.edit.Text(); got != "" {
+		t.Errorf("cutting left %q", got)
+	}
+	hold(20, 115)
+	choose("Paste")
+	if got := rt.State.edit.Text(); got != "copy me" {
+		t.Errorf("pasted %q", got)
+	}
+}

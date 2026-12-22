@@ -1,3 +1,4 @@
+#pragma once
 #include <android/native_window.h>
 void runeCall(int what, int a, int b, int c, int d);
 void runeCopy(const char *s, int n);

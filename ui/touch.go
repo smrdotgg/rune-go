@@ -12,6 +12,9 @@ type touchState struct {
 	x0, y0   float64
 	x, y     float64
 	field    bool // a tap on a text field waits, since the finger may be about to scroll
+	hadMenu  bool // it was open when the finger came down
+	held     bool // the finger rested on a field, and now selects
+	menu     bool // the finger is on the edit menu
 	pan      *node
 	axis     int
 	velocity float64
@@ -21,7 +24,8 @@ type touchState struct {
 
 const (
 	touchSlop  = 8
-	flingDecay = 3.2 // per second
+	touchHold  = 0.45 // seconds
+	flingDecay = 3.2  // per second
 )
 
 // TouchDown puts a finger down at (x, y).
@@ -29,6 +33,14 @@ func (c *Core) TouchDown(x, y float64) {
 	c.refresh()
 	t := &c.touch
 	*t = touchState{down: true, x0: x, y0: y, x: x, y: y, at: c.wall}
+	for _, it := range c.menu.items {
+		if c.menu.field != nil && it.rect.Contains(x, y) {
+			t.menu = true
+			return
+		}
+	}
+	hadMenu := c.menu.field != nil
+	c.closeMenu()
 	n := c.target(x, y)
 	// Catch a list that is still gliding, without pressing what is under the finger.
 	for m := n; m != nil; m = m.parent {
@@ -45,6 +57,17 @@ func (c *Core) TouchDown(x, y float64) {
 		}
 	}
 	if t.field = n != nil && n.nearest(func(e *El) bool { return e.input != nil }) != nil; t.field {
+		start := c.wall
+		c.timers = append(c.timers, timer{at: start + touchHold, f: func(*Tx) {
+			if t := &c.touch; t.down && t.field && t.at == start {
+				t.field, t.held = false, true
+				c.PointerDown(t.x0, t.y0)
+				c.focus.el.input.edit.selectWord(c.focus.el.input.edit.caret)
+				c.pointer.selects = nil // until the finger moves
+				c.openMenu()
+			}
+		}})
+		t.hadMenu = hadMenu
 		return
 	}
 	c.PointerDown(x, y)
@@ -57,8 +80,20 @@ func (c *Core) TouchMove(x, y float64) {
 		return
 	}
 	c.refresh()
+	if t.menu {
+		return
+	}
 	if c.pointer.drag != nil {
 		c.PointerMove(x, y)
+		return
+	}
+	if t.held {
+		if math.Hypot(x-t.x0, y-t.y0) >= touchSlop {
+			c.pointer.selects = c.focus
+			c.PointerMove(x, y)
+			c.pointer.selects = nil
+			c.openMenu()
+		}
 		return
 	}
 	dx, dy := x-t.x, y-t.y
@@ -124,9 +159,21 @@ func (c *Core) TouchUp(x, y float64) {
 			s.stuck = pos.Target() >= s.max[t.axis]-1
 			c.animating = true
 		}
+	case t.menu:
+		c.menuTap(x, y)
 	case t.field:
+		was, caret := c.focus, -1
+		if was != nil && was.el.input != nil {
+			caret = was.el.input.edit.caret
+		}
 		c.PointerDown(x, y)
 		c.PointerUp(x, y)
+		// A second tap in the same place asks for the menu.
+		if n := c.focus; n != nil && n.el.input != nil && !t.hadMenu {
+			if a, b := n.el.input.edit.Selection(); a != b || n == was && n.el.input.edit.caret == caret {
+				c.openMenu()
+			}
+		}
 	default:
 		c.PointerUp(x, y)
 	}

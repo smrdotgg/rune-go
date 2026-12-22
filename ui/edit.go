@@ -230,6 +230,7 @@ func (e *El) OnSubmit(f func(*Tx)) *El { return e.onInput(func(i *inputSpec) { i
 // Insert types s, which an input method has finished composing, into the focused field.
 func (c *Core) Insert(s string) {
 	c.refresh()
+	c.closeMenu()
 	n := c.focus
 	if n == nil || n.el.input == nil || n.isDisabled() {
 		c.TypeText(s)
@@ -476,6 +477,9 @@ func (c *Core) editKey(n *node, ev KeyEvent) bool {
 				}
 			case "v":
 				s := strings.ReplaceAll(c.host.getClipboard(), "\r\n", "\n")
+				if s == "" {
+					break
+				}
 				if !in.multiline {
 					s = strings.ReplaceAll(s, "\n", " ")
 				}

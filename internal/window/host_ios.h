@@ -1,3 +1,4 @@
+#pragma once
 void runeRun(void);
 void runeWake(void);
 void runeSetInput(int active, int secure, int multiline, double x, double y, double h, int epoch);
