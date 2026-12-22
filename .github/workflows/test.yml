@@ -40,7 +40,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -qq ibus ibus-hangul > /dev/null
-          dbus-run-session -- xvfb-run -a internal/smoke/ibus.sh
+          internal/smoke/ibus.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
