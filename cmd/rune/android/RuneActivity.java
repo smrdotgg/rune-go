@@ -113,6 +113,7 @@ public class RuneActivity extends Activity {
         view.secure = secure;
         view.multiline = multiline;
         if (changed || restart) {
+            view.composing = ""; // the app has dealt with it
             m.restartInput(view);
         }
         if (active) {
@@ -129,6 +130,7 @@ public class RuneActivity extends Activity {
 
     class RuneView extends SurfaceView implements SurfaceHolder.Callback, Choreographer.FrameCallback {
         boolean typing, secure, multiline;
+        String composing = "";
         boolean ready, scheduled;
         int finger = -1;
         final Runnable later = this::wake;
@@ -346,8 +348,6 @@ public class RuneActivity extends Activity {
             info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN
                 | (multiline ? EditorInfo.IME_ACTION_NONE : EditorInfo.IME_ACTION_DONE);
             return new BaseInputConnection(this, false) {
-                String composing = "";
-
                 void put(String s, boolean more) {
                     composing = more ? s : "";
                     text(utf8(s), more);

@@ -42,7 +42,8 @@ type Event struct {
 type Input struct {
 	Active, Secure, Multiline bool
 	X, Y, H                   float64 // the caret
-	// Epoch changes when unfinished composition should be thrown away.
+	// Epoch changes when the app has kept or dropped what was being composed, so the system must not
+	// send it again.
 	Epoch int
 }
 

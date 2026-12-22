@@ -36,6 +36,12 @@ func (c *Core) window(o window.Options, q *queue, ready func()) error {
 func (s *session) Open(win window.Window) {
 	s.win = win
 	s.q.wake = win.Wake
+	s.text.InBackground(func() {
+		s.q.push(func(*Tx) {
+			s.text.Refresh()
+			s.full = true
+		})
+	})
 	s.host.copyOut, s.host.pasteIn = win.Copy, win.Paste
 	if v := os.Getenv("RUNE_COLOR_SCHEME"); v != "" {
 		s.env.SystemDark, s.fixedScheme = v != "light", true

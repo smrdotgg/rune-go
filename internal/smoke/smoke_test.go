@@ -71,16 +71,8 @@ func (w *watcher) until(t *testing.T, what string, ok func() bool) {
 	t.Errorf("%s failed; the app has %q", what, w.seen)
 }
 
-// TestWindow runs the app in a real window. It takes over the mouse and keyboard, so it only runs
-// when asked: RUNE_SMOKE names a directory for screenshots.
-func TestWindow(t *testing.T) {
-	shots := os.Getenv("RUNE_SMOKE")
-	if shots == "" {
-		t.Skip("set RUNE_SMOKE to a directory to drive a real window")
-	}
-	if err := os.MkdirAll(shots, 0o755); err != nil {
-		t.Fatal(err)
-	}
+// launch starts the app in a real window and returns once it is up, with a way to wait for its end.
+func launch(t *testing.T) (*watcher, driver, func() error) {
 	bin := filepath.Join(t.TempDir(), "smoke")
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
@@ -97,7 +89,7 @@ func TestWindow(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer cmd.Process.Kill()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
 	w := &watcher{seen: map[string]string{}}
 	read := make(chan struct{})
 	go func() { w.read(t, bufio.NewScanner(out)); close(read) }()
@@ -110,6 +102,20 @@ func TestWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(500 * time.Millisecond) // for the system's opening animation
+	return w, d, func() error { <-read; return cmd.Wait() }
+}
+
+// TestWindow takes over the mouse and keyboard, so it only runs when asked: RUNE_SMOKE names a
+// directory for screenshots.
+func TestWindow(t *testing.T) {
+	shots := os.Getenv("RUNE_SMOKE")
+	if shots == "" {
+		t.Skip("set RUNE_SMOKE to a directory to drive a real window")
+	}
+	if err := os.MkdirAll(shots, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w, d, wait := launch(t)
 	shot := func(name string) {
 		time.Sleep(400 * time.Millisecond)
 		if err := d.shot(filepath.Join(shots, runtime.GOOS+"-"+name+".png")); err != nil {
@@ -141,7 +147,7 @@ func TestWindow(t *testing.T) {
 	shot("resized")
 	d.close()
 	done := make(chan error, 1)
-	go func() { <-read; done <- cmd.Wait() }()
+	go func() { done <- wait() }()
 	select {
 	case err := <-done:
 		if err != nil {

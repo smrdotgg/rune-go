@@ -22,7 +22,9 @@ final class SmokeUITests: XCTestCase {
         app.typeText("Hello You")
         app.typeText(XCUIKeyboardKey.delete.rawValue)
         shot("typed")
-        at(200, 330).press(forDuration: 0.02, thenDragTo: at(200, 190), withVelocity: .fast, thenHoldForDuration: 0)
+        for _ in 0..<2 {
+            at(200, 440).press(forDuration: 0.02, thenDragTo: at(200, 200), withVelocity: .fast, thenHoldForDuration: 0)
+        }
         shot("swiped")
     }
 }

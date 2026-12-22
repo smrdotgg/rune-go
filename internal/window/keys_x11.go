@@ -37,10 +37,10 @@ func (k *keymap) sym(code byte, col int) xproto.Keysym {
 	return k.syms[i+col]
 }
 
-// lookup returns the key's DOM-style name and the text it types, which is empty for shortcuts.
-func (k *keymap) lookup(code byte, state uint16) (key, text string) {
+// pick returns the symbol a key gives with the modifiers in state, and the one it gives alone.
+func (k *keymap) pick(code byte, state uint16) (s, base xproto.Keysym) {
 	shift := state&xproto.ModMaskShift != 0
-	base := k.sym(code, 0)
+	base = k.sym(code, 0)
 	col := 0
 	if state&xproto.ModMask5 != 0 && k.sym(code, 4) != 0 {
 		col = 4 // AltGr
@@ -49,12 +49,26 @@ func (k *keymap) lookup(code byte, state uint16) (key, text string) {
 	if up := k.sym(code, 1); up >= 0xff80 && up <= 0xffbd {
 		shift = (state&xproto.ModMask2 != 0) != shift
 	}
-	s := k.sym(code, col)
+	s = k.sym(code, col)
 	if shift {
 		if up := k.sym(code, col+1); up != 0 {
 			s = up
 		}
 	}
+	if r := symRune(s); state&xproto.ModMaskLock != 0 && unicode.IsLetter(r) {
+		if shift {
+			r = unicode.ToLower(r)
+		} else {
+			r = unicode.ToUpper(r)
+		}
+		s = runeSym(r)
+	}
+	return s, base
+}
+
+// lookup returns the key's DOM-style name and the text it types, which is empty for shortcuts.
+func (k *keymap) lookup(code byte, state uint16) (key, text string) {
+	s, base := k.pick(code, state)
 	if mark := deadKeys[s]; mark != 0 {
 		k.dead = mark
 		return "", ""
@@ -63,35 +77,34 @@ func (k *keymap) lookup(code byte, state uint16) (key, text string) {
 	if s < 0xffe1 || s > 0xffee { // Shift and the like may come in between
 		k.dead = 0
 	}
-	if name, ok := named[s]; ok {
-		if name == " " {
-			return name, plain(" ", state)
-		}
-		return name, ""
-	}
-	r := symRune(s)
-	if r == 0 {
-		return "", ""
-	}
-	if state&xproto.ModMaskLock != 0 && unicode.IsLetter(r) {
-		if shift {
-			r = unicode.ToLower(r)
-		} else {
-			r = unicode.ToUpper(r)
-		}
-	}
 	// A shortcut goes by the key's unshifted letter, whatever Shift or Caps Lock make of it.
-	if state&(xproto.ModMaskControl|xproto.ModMask1|xproto.ModMask4) != 0 {
-		if b := symRune(base); b != 0 {
-			return string(unicode.ToLower(b)), ""
+	if state&shortcut != 0 && named[s] == "" && symRune(s) != 0 && symRune(base) != 0 {
+		s = base
+	}
+	key, text = keyOf(s, state)
+	if dead != 0 && text != "" {
+		if both := norm.NFC.String(text + string(dead)); utf8.RuneCountInString(both) == 1 {
+			return both, both
 		}
 	}
-	if dead != 0 {
-		if both := norm.NFC.String(string(r) + string(dead)); utf8.RuneCountInString(both) == 1 {
-			return both, plain(both, state)
+	return key, text
+}
+
+const shortcut = xproto.ModMaskControl | xproto.ModMask1 | xproto.ModMask4
+
+// keyOf returns a symbol's DOM-style name and the text it types.
+func keyOf(s xproto.Keysym, state uint16) (key, text string) {
+	key = named[s]
+	if r := symRune(s); key == "" && r != 0 {
+		if state&shortcut != 0 {
+			r = unicode.ToLower(r)
 		}
+		key = string(r)
 	}
-	return string(r), plain(string(r), state)
+	if utf8.RuneCountInString(key) == 1 && state&shortcut == 0 {
+		text = key
+	}
+	return key, text
 }
 
 // deadKeys are the accents that wait for a letter.
@@ -100,11 +113,12 @@ var deadKeys = map[xproto.Keysym]rune{
 	0xfe57: 0x308, 0xfe58: 0x30a, 0xfe59: 0x30b, 0xfe5a: 0x30c, 0xfe5b: 0x327, 0xfe5c: 0x328, 0xfe60: 0x323,
 }
 
-func plain(s string, state uint16) string {
-	if state&(xproto.ModMaskControl|xproto.ModMask1|xproto.ModMask4) != 0 {
-		return ""
+// runeSym is the symbol of a character that has one of its own.
+func runeSym(r rune) xproto.Keysym {
+	if r <= 0xff {
+		return xproto.Keysym(r)
 	}
-	return s
+	return 0x01000000 | xproto.Keysym(r)
 }
 
 func symRune(s xproto.Keysym) rune {

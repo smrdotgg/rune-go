@@ -380,6 +380,9 @@ func (c *Core) canFocus(n *node) bool {
 
 func (c *Core) setFocus(n *node, visible bool) {
 	was := c.focus
+	if was != n {
+		c.settle(was)
+	}
 	c.focus, c.focusVisible = n, visible
 	c.caretFrom = c.wall
 	if was == n {

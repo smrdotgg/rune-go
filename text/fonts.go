@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/go-text/typesetting/font"
 	ot "github.com/go-text/typesetting/font/opentype"
@@ -38,6 +40,12 @@ type fonts struct {
 	fallback map[rune]*font.Face
 	override [2]string                     // installed family per slot
 	programs map[*font.Face]*truetype.Font // for hinting
+
+	emoji uintptr // Apple's emoji font, once used
+
+	arrived  func()        // set to index in the background
+	scanning chan struct{} // closes when that ends
+	late     atomic.Bool   // whether arrived should be called
 }
 
 func (f *fonts) face(st tok.TextStyle) *font.Face {
@@ -91,8 +99,7 @@ func (e *Engine) SetFamily(slot tok.Family, name string) {
 		return
 	}
 	e.fonts.override[slot] = name
-	e.fonts.faces = nil
-	e.shapes, e.layouts, e.masks = cache[shapeKey, *shaped]{}, cache[layoutKey, *Paragraph]{}, cache[maskKey, *Mask]{}
+	e.Refresh()
 }
 
 // resolver picks a face per character for the shaper.
@@ -112,6 +119,9 @@ func (r resolver) ResolveFace(c rune) *font.Face {
 		return face
 	}
 	face := r.f.find(c)
+	if r.f.pending() {
+		return r.primary
+	}
 	if r.f.fallback == nil {
 		r.f.fallback = map[rune]*font.Face{}
 	}
@@ -128,6 +138,9 @@ func (f *fonts) find(c rune) *font.Face {
 		return nil // the browser draws it
 	}
 	m := f.scan()
+	if m == nil {
+		return nil
+	}
 	if isEmoji(c) {
 		m.SetQuery(emojiQuery)
 		defer m.SetQuery(fallbackQuery)
@@ -153,8 +166,47 @@ func isEmoji(c rune) bool {
 	return c >= 0x1f000 && c < 0x20000 || strings.ContainsRune("⌚⌛⏩⏪⏫⏬⏰⏳◽◾☔☕♈♉♊♋♌♍♎♏♐♑♒♓♿⚓⚡⚪⚫⚽⚾⛄⛅⛎⛔⛪⛲⛳⛵⛺⛽✅✊✋✨❌❎❓❔❕❗➕➖➗➰➿⬛⬜⭐⭕", c)
 }
 
-// scan indexes the installed fonts on first use.
+// InBackground keeps the first look through the installed fonts, which can take many seconds, from
+// holding the caller up. Until it ends, characters the bundled fonts lack are left blank. Then
+// arrived is called, from another goroutine, and the engine's owner should call Refresh.
+func (e *Engine) InBackground(arrived func()) { e.fonts.arrived = arrived }
+
+// Refresh forgets everything laid out so far.
+func (e *Engine) Refresh() {
+	e.fonts.faces, e.fonts.fallback = nil, nil
+	e.shapes, e.layouts, e.masks = cache[shapeKey, *shaped]{}, cache[layoutKey, *Paragraph]{}, cache[maskKey, *Mask]{}
+}
+
+// patience is how long to wait for the index anyway. After the first time it is read from a file.
+var patience = 150 * time.Millisecond
+
+func (f *fonts) pending() bool { return f.scanning != nil && f.system == nil }
+
+// scan indexes the installed fonts on first use. It returns nil while that goes on elsewhere.
 func (f *fonts) scan() *fontscan.FontMap {
+	if f.system == nil && f.arrived != nil {
+		if f.scanning == nil {
+			done := make(chan struct{})
+			f.scanning = done
+			go func() {
+				_, _ = fontscan.SystemFonts(quiet, cacheDir()) // the font map below shares the result
+				close(done)
+				if f.late.Load() {
+					f.arrived()
+				}
+			}()
+			select {
+			case <-done:
+			case <-time.After(patience):
+				f.late.Store(true)
+			}
+		}
+		select {
+		case <-f.scanning:
+		default:
+			return nil
+		}
+	}
 	if f.system == nil {
 		f.system = fontscan.NewFontMap(quiet)
 		_ = f.system.UseSystemFonts(cacheDir()) // on failure there are no fallbacks to find
@@ -165,6 +217,9 @@ func (f *fonts) scan() *fontscan.FontMap {
 
 func (f *fonts) installed(family string, weight float64) *font.Face {
 	m := f.scan()
+	if m == nil {
+		return nil
+	}
 	if _, ok := m.FindSystemFont(family); !ok {
 		return nil
 	}

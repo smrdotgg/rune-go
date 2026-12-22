@@ -276,6 +276,14 @@ func TestInputMethodComposes(t *testing.T) {
 	if edit.Text() != "a日本b" || edit.preedit != nil {
 		t.Errorf("composed %q", edit.Text())
 	}
+	rt.Compose("語")
+	epoch := rt.inputEpoch
+	rt.PointerDown(5, 90) // outside the field
+	rt.PointerUp(5, 90)
+	rt.Frame(0)
+	if edit.Text() != "a日本語b" || edit.preedit != nil || rt.inputEpoch == epoch {
+		t.Errorf("leaving the field left %q", edit.Text())
+	}
 }
 
 func TestMacEditingKeys(t *testing.T) {

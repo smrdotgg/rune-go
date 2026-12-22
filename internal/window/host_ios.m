@@ -13,6 +13,7 @@ static RuneView *theView;
 // RuneField is an unseen text view. It brings the keyboard and input methods; whatever lands in
 // it is passed on and cleared, but for one space that gives the delete key something to delete.
 @interface RuneField : UITextView <UITextViewDelegate>
+@property BOOL quiet; // while the app has already dealt with the text
 @end
 
 @interface RuneView : UIView
@@ -83,6 +84,7 @@ static BOOL press(UIPress *p, BOOL typing) {
 	return NO;
 }
 - (void)textViewDidChange:(UITextView *)v {
+	if (self.quiet) return;
 	NSString *s = self.text;
 	if ([s hasPrefix:@" "]) s = [s substringFromIndex:1];
 	if (self.markedTextRange) {
@@ -258,8 +260,10 @@ void runeSetInput(int active, int secure, int multiline, double x, double y, dou
 	f.frame = CGRectMake(x, y, 1, h > 0 ? h : 20);
 	if (epoch != theView.epoch) {
 		theView.epoch = epoch;
+		f.quiet = YES;
 		[f unmarkText];
 		[f clear];
+		f.quiet = NO;
 	}
 	UIReturnKeyType ret = multiline ? UIReturnKeyDefault : UIReturnKeyDone;
 	BOOL changed = f.secureTextEntry != (secure != 0) || f.returnKeyType != ret;

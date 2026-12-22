@@ -323,11 +323,24 @@ func (c *Core) field(n *node) (p *text.Paragraph, x, y float64) {
 	return p, x, y
 }
 
-func (c *Core) selectTo(n *node, x, y float64, extend bool) {
-	if e := n.el.input.edit; e.preedit != nil {
-		e.preedit = nil
-		c.inputEpoch++
+// settle keeps what is being composed in n as it stands.
+func (c *Core) settle(n *node) {
+	if n == nil || n.el.input == nil || len(n.el.input.edit.preedit) == 0 {
+		return
 	}
+	in := n.el.input
+	s := in.edit.preedit
+	in.edit.preedit = nil
+	in.edit.replace(s, false)
+	c.inputEpoch++
+	c.dirty = true
+	if in.onChange != nil {
+		c.do(in.onChange)
+	}
+}
+
+func (c *Core) selectTo(n *node, x, y float64, extend bool) {
+	c.settle(n)
 	p, ox, oy := c.field(n)
 	r := c.drawn(n)
 	n.el.input.edit.move(p.Index(x-r.X0-ox, y-r.Y0-oy), extend)

@@ -35,6 +35,7 @@ func display(t *testing.T) {
 		t.Skip("Xvfb did not start")
 	}
 	t.Setenv("DISPLAY", ":"+strings.TrimSpace(n))
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere") // not the user's own
 }
 
 func TestClipboardBetweenApps(t *testing.T) {

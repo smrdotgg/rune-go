@@ -310,8 +310,10 @@ func (x *webWindow) listen() {
 		return false
 	})
 	x.on(x.field, "compositionend", func(e js.Value) bool {
-		x.composing = false
-		x.send(Event{Kind: Insert, Text: e.Get("data").String()})
+		if x.composing { // rather than cut short by SetInput
+			x.composing = false
+			x.send(Event{Kind: Insert, Text: e.Get("data").String()})
+		}
 		x.clearField()
 		return false
 	})

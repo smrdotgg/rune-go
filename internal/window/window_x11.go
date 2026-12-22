@@ -39,6 +39,10 @@ type x11Window struct {
 	curs  map[uint8]xproto.Cursor
 
 	in    chan Event
+	shut  sync.RWMutex // held to close in
+	ended bool
+	desk  *desktop
+	input Input
 	paste chan string
 	incr  *strings.Builder
 
@@ -111,7 +115,7 @@ func newX11(c *xgb.Conn, title string, w, h, scale float64) (*x11Window, error) 
 		return nil, err
 	}
 	events := uint32(xproto.EventMaskExposure | xproto.EventMaskStructureNotify | xproto.EventMaskPropertyChange |
-		xproto.EventMaskKeyPress | xproto.EventMaskButtonPress | xproto.EventMaskButtonRelease |
+		xproto.EventMaskKeyPress | xproto.EventMaskKeyRelease | xproto.EventMaskFocusChange | xproto.EventMaskButtonPress | xproto.EventMaskButtonRelease |
 		xproto.EventMaskPointerMotion | xproto.EventMaskLeaveWindow)
 	// No background, and contents kept on resize, so resizing does not flash.
 	err = xproto.CreateWindowChecked(c, x.depth, x.win, x.root, 0, 0, uint16(x.w), uint16(x.h), 0,
@@ -131,8 +135,9 @@ func newX11(c *xgb.Conn, title string, w, h, scale float64) (*x11Window, error) 
 	if err := xproto.MapWindowChecked(c, x.win).Check(); err != nil {
 		return nil, err
 	}
-	go x.read()
 	go x.pump()
+	x.desk = openDesktop(x.post)
+	go x.read()
 	return x, nil
 }
 
@@ -189,6 +194,7 @@ func (x *x11Window) Close() {
 	x.mu.Lock()
 	x.closed = true
 	x.mu.Unlock()
+	x.desk.close()
 	x.c.Close()
 }
 
@@ -356,8 +362,22 @@ func modsOf(state uint16) Mods {
 		Alt: state&xproto.ModMask1 != 0, Super: state&xproto.ModMask4 != 0}
 }
 
+// post queues an event from outside the reader.
+func (x *x11Window) post(ev Event) {
+	x.shut.RLock()
+	defer x.shut.RUnlock()
+	if !x.ended {
+		x.in <- ev
+	}
+}
+
 func (x *x11Window) read() {
-	defer close(x.in)
+	defer func() {
+		x.shut.Lock()
+		defer x.shut.Unlock()
+		x.ended = true
+		close(x.in)
+	}()
 	for {
 		ev, xerr := x.c.WaitForEvent()
 		if ev == nil && xerr == nil {
@@ -415,7 +435,22 @@ func (x *x11Window) read() {
 				px, py := at(e.EventX, e.EventY)
 				x.in <- Event{Kind: Up, X: px, Y: py, Mods: modsOf(e.State)}
 			}
+		case xproto.FocusInEvent:
+			if e.Mode == xproto.NotifyModeNormal && e.Detail != xproto.NotifyDetailPointer {
+				x.desk.focus(true)
+			}
+		case xproto.FocusOutEvent:
+			if e.Mode == xproto.NotifyModeNormal && e.Detail != xproto.NotifyDetailPointer {
+				x.desk.focus(false)
+			}
+		case xproto.KeyReleaseEvent:
+			// Some input methods switch language when Shift goes up.
+			sym, _ := x.keys.pick(byte(e.Detail), e.State)
+			x.desk.key(sym, byte(e.Detail), uint32(e.State)|released)
 		case xproto.KeyPressEvent:
+			if sym, _ := x.keys.pick(byte(e.Detail), e.State); x.desk.key(sym, byte(e.Detail), uint32(e.State)) {
+				continue
+			}
 			key, text := x.keys.lookup(byte(e.Detail), e.State)
 			if key != "" {
 				x.in <- Event{Kind: Key, Key: key, Text: text, Mods: modsOf(e.State)}
@@ -536,11 +571,22 @@ func (x *x11Window) serve(e xproto.SelectionRequestEvent) {
 // Insets implements [Window].
 func (x *x11Window) Insets() [4]float64 { return [4]float64{} }
 
-// Dark implements [Window]. X has no standard place to ask.
-func (x *x11Window) Dark() (dark, known bool) { return false, false }
+// Dark implements [Window].
+func (x *x11Window) Dark() (dark, known bool) { return x.desk.appearance() }
 
-// SetInput implements [Window]. Dead keys are composed here, so there is nothing to tell X.
-func (x *x11Window) SetInput(Input) {}
+// SetInput implements [Window].
+func (x *x11Window) SetInput(in Input) {
+	was := x.input
+	x.input = in
+	px := func(v float64) int32 { return int32(math.Round(v * x.scale)) }
+	at := [4]int32{px(in.X), px(in.Y), 1, px(in.H)}
+	if in.Active {
+		if r, err := xproto.TranslateCoordinates(x.c, x.win, x.root, 0, 0).Reply(); err == nil {
+			at[0], at[1] = at[0]+int32(r.DstX), at[1]+int32(r.DstY)
+		}
+	}
+	x.desk.input(in.Active && !in.Secure, in.Epoch != was.Epoch, at)
+}
 
 // Wake implements [Window].
 func (x *x11Window) Wake() {
