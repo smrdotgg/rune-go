@@ -72,7 +72,7 @@ NATIVE(void, surface)(JNIEnv *env, jclass c, jobject s) {
 	if (window) runeExpose();
 }
 
-NATIVE(void, layout)(JNIEnv *env, jclass c, jdouble w, jdouble h, jdouble scale, jdouble left, jdouble top, jdouble right, jdouble bottom, jboolean dark) {
+NATIVE(void, resized)(JNIEnv *env, jclass c, jdouble w, jdouble h, jdouble scale, jdouble left, jdouble top, jdouble right, jdouble bottom, jboolean dark) {
 	runeLayout(w, h, scale, left, top, right, bottom, dark);
 }
 

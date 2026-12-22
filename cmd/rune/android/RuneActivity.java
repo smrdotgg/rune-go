@@ -32,7 +32,7 @@ public class RuneActivity extends Activity {
     static native void start(byte[] files, byte[] cache);
     static native void attach(RuneActivity activity);
     static native void surface(Surface surface);
-    static native void layout(double w, double h, double scale, double left, double top, double right, double bottom, boolean dark);
+    static native void resized(double w, double h, double scale, double left, double top, double right, double bottom, boolean dark);
     static native double frame();
     static native void pointer(int kind, double x, double y, double dx, double dy, boolean touch);
     static native boolean key(byte[] name, byte[] text, boolean shift, boolean ctrl, boolean alt, boolean meta);
@@ -188,7 +188,7 @@ public class RuneActivity extends Activity {
             int night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
             boolean dark = night == Configuration.UI_MODE_NIGHT_YES;
             if (getWidth() > 0) {
-                layout(getWidth() / scale, getHeight() / scale, scale, left / scale, top / scale, right / scale, bottom / scale, dark);
+                resized(getWidth() / scale, getHeight() / scale, scale, left / scale, top / scale, right / scale, bottom / scale, dark);
             }
             int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
