@@ -211,7 +211,7 @@ func (e *Engine) shape(k shapeKey, face *font.Face) *shaped {
 		}
 		in := shaping.Input{Text: sh.runes, RunEnd: len(sh.runes), Direction: dir, Face: face,
 			Size: fixed.I(refSize), Language: language.NewLanguage("en")}
-		for _, part := range e.seg.Split(in, resolver{&e.fonts, face}) {
+		for _, part := range splitSpaces(e.seg.Split(in, resolver{&e.fonts, face}), face) {
 			run := e.shaper.Shape(part)
 			e.browser.patch(&run, sh.runes, k.weight)
 			if k.tracking != 0 {
@@ -222,6 +222,32 @@ func (e *Engine) shape(k shapeKey, face *font.Face) *shaped {
 	}
 	e.shapes.put(k, sh)
 	return sh
+}
+
+// splitSpaces gives the spaces between words in other fonts the width they have in the main one.
+// Emoji fonts in particular have very wide ones.
+func splitSpaces(parts []shaping.Input, face *font.Face) []shaping.Input {
+	var out []shaping.Input
+	for _, p := range parts {
+		for i := p.RunStart; i < p.RunEnd && p.Face != face; i++ {
+			if p.Text[i] != ' ' {
+				continue
+			}
+			if i > p.RunStart {
+				word := p
+				word.RunEnd = i
+				out = append(out, word)
+			}
+			space := p
+			space.RunStart, space.RunEnd, space.Face = i, i+1, face
+			out = append(out, space)
+			p.RunStart = i + 1
+		}
+		if p.RunStart < p.RunEnd {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func buildLine(runs shaping.Line, at int, k, top, baseline float64) Line {

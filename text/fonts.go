@@ -17,6 +17,7 @@ import (
 	"github.com/go-text/typesetting/font"
 	ot "github.com/go-text/typesetting/font/opentype"
 	"github.com/go-text/typesetting/fontscan"
+	"github.com/go-text/typesetting/language"
 	"github.com/golang/freetype/truetype"
 
 	"github.com/smrdotgg/rune-go/tok"
@@ -126,7 +127,13 @@ func (f *fonts) find(c rune) *font.Face {
 	if runtime.GOOS == "js" {
 		return nil // the browser draws it
 	}
-	face := f.scan().ResolveFace(c)
+	m := f.scan()
+	if isEmoji(c) {
+		m.SetQuery(emojiQuery)
+		defer m.SetQuery(fallbackQuery)
+	}
+	m.SetScript(language.LookupScript(c))
+	face := m.ResolveFace(c)
 	if face == nil {
 		return nil
 	}
@@ -136,7 +143,15 @@ func (f *fonts) find(c rune) *font.Face {
 	return face
 }
 
-var fallbackQuery = fontscan.Query{Families: []string{"sans-serif", "emoji"}}
+var (
+	fallbackQuery = fontscan.Query{Families: []string{"sans-serif", "emoji"}}
+	emojiQuery    = fontscan.Query{Families: []string{"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "emoji"}}
+)
+
+// isEmoji reports whether c is shown in colour unless asked otherwise.
+func isEmoji(c rune) bool {
+	return c >= 0x1f000 && c < 0x20000 || strings.ContainsRune("⌚⌛⏩⏪⏫⏬⏰⏳◽◾☔☕♈♉♊♋♌♍♎♏♐♑♒♓♿⚓⚡⚪⚫⚽⚾⛄⛅⛎⛔⛪⛲⛳⛵⛺⛽✅✊✋✨❌❎❓❔❕❗➕➖➗➰➿⬛⬜⭐⭕", c)
+}
 
 // scan indexes the installed fonts on first use.
 func (f *fonts) scan() *fontscan.FontMap {

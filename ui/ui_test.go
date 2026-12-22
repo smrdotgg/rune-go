@@ -113,6 +113,9 @@ func field(w *world, _ *Cx) *El {
 	return Col(TextInput(&w.edit).Key("in").W(150).H(20).OnChange(func(*Tx) { w.changes++ }))
 }
 
+// cmd is the shortcut modifier here.
+var cmd = Mods{Ctrl: !macKeys, Super: macKeys}
+
 func TestTextEditing(t *testing.T) {
 	rt := run(field)
 	click(rt, 5, 10)
@@ -126,15 +129,15 @@ func TestTextEditing(t *testing.T) {
 	}
 	key("Backspace", Mods{}) // a family emoji is one character to a person
 	want("hello wörld ")
-	key("Backspace", Mods{Ctrl: true})
+	key("Backspace", Mods{Ctrl: !macKeys, Alt: macKeys})
 	want("hello ")
-	key("z", Mods{Ctrl: true})
+	key("z", cmd)
 	want("hello wörld ")
-	key("a", Mods{Ctrl: true})
-	key("x", Mods{Ctrl: true})
+	key("a", cmd)
+	key("x", cmd)
 	want("")
-	key("v", Mods{Ctrl: true})
-	key("v", Mods{Ctrl: true})
+	key("v", cmd)
+	key("v", cmd)
 	want("hello wörld hello wörld ")
 	key("Home", Mods{})
 	key("ArrowRight", Mods{Shift: true})
@@ -272,5 +275,32 @@ func TestInputMethodComposes(t *testing.T) {
 	rt.Insert("日本")
 	if edit.Text() != "a日本b" || edit.preedit != nil {
 		t.Errorf("composed %q", edit.Text())
+	}
+}
+
+func TestMacEditingKeys(t *testing.T) {
+	was := macKeys
+	macKeys = true
+	defer func() { macKeys = was }()
+	rt := run(field)
+	click(rt, 5, 10)
+	rt.TypeText("one two")
+	for _, step := range []struct {
+		key  string
+		m    Mods
+		want int
+	}{
+		{"ArrowLeft", Mods{Alt: true}, 4}, {"ArrowLeft", Mods{Super: true}, 0}, {"ArrowRight", Mods{Super: true}, 7},
+		{"a", Mods{Ctrl: true}, 0}, {"e", Mods{Ctrl: true}, 7}, {"ArrowUp", Mods{Super: true}, 0},
+	} {
+		rt.Key(KeyEvent{Key: step.key, Mods: step.m})
+		if a, b := rt.State.edit.Selection(); a != step.want || b != step.want {
+			t.Errorf("%s with %+v went to %d–%d, want %d", step.key, step.m, a, b, step.want)
+		}
+	}
+	rt.Key(KeyEvent{Key: "End"})
+	rt.Key(KeyEvent{Key: "Backspace", Mods: Mods{Super: true}})
+	if got := rt.State.edit.Text(); got != "" {
+		t.Errorf("⌘⌫ left %q", got)
 	}
 }

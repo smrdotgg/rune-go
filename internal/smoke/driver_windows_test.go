@@ -45,6 +45,8 @@ func (d *winDriver) find(pid int, _, _ float64) error {
 		if d.hwnd != 0 {
 			dpi, _, _ := user.NewProc("GetDpiForWindow").Call(d.hwnd)
 			d.scale = float64(dpi) / 96
+			const topmost, noSize, noMove = ^uintptr(0), 1, 2
+			user.NewProc("SetWindowPos").Call(d.hwnd, topmost, 0, 0, 0, 0, noSize|noMove)
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
