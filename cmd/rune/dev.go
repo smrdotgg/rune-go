@@ -63,7 +63,6 @@ func dev(args []string) error {
 	for n := 0; ; {
 		if now := fingerprint(root); now != built {
 			built = now
-			n++
 			start := time.Now()
 			bin := filepath.Join(tmp, fmt.Sprintf("app%d%s", n%2, exeSuffix(runtime.GOOS))) // never over the one running
 			out, err := exec.Command("go", "build", "-o", bin, pkg).CombinedOutput()
@@ -72,6 +71,7 @@ func dev(args []string) error {
 			} else {
 				fmt.Fprintf(os.Stderr, "built in %.2fs\n", time.Since(start).Seconds())
 				kill()
+				n++
 				cmd := exec.Command(bin, args...)
 				cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 				if err := cmd.Start(); err != nil {

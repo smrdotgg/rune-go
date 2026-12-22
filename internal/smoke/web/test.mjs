@@ -72,6 +72,11 @@ await Promise.all([
     await page.screenshot({ path: join(shots, "web-compose.png") });
     await cdp.send("Input.insertText", { text: "日本" });
     await until("input method", () => seen.one === "Hello wörl日本");
+    await cdp.send("Input.imeSetComposition", { text: "ご", selectionStart: 1, selectionEnd: 1 });
+    await page.waitForTimeout(100);
+    await page.mouse.click(...many);
+    await page.waitForTimeout(200);
+    await until("click away while composing", () => seen.one === "Hello wörl日本ご" && seen.many === "Hello wörl\nx");
     await page.mouse.move(...list);
     await page.mouse.wheel(0, 640);
     await until("wheel", () => +seen.top > 10);
