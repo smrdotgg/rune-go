@@ -47,8 +47,9 @@ func (d *winDriver) find(pid int, _, _ float64) error {
 			d.scale = float64(dpi) / 96
 			d.tap(0x1b, 0) // close a menu that may be in the way
 			user.NewProc("SetForegroundWindow").Call(d.hwnd)
-			const topmost, noSize, noMove = ^uintptr(0), 1, 2
-			user.NewProc("SetWindowPos").Call(d.hwnd, topmost, 0, 0, 0, 0, noSize|noMove)
+			// Notifications pop up at the bottom right.
+			const topmost, noSize = ^uintptr(0), 1
+			user.NewProc("SetWindowPos").Call(d.hwnd, topmost, 40, 40, 0, 0, noSize)
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)

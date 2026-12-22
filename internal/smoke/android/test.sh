@@ -29,11 +29,24 @@ $adb logcat -v raw -s Rune > "$log" &
 $adb shell am start -W -n $id/app.rune.host.RuneActivity
 until_ok "starts" ready
 shot() { sleep 1; $adb exec-out screencap -p > "$shots/android-$1.png"; }
-shot start
 scale=$(($($adb shell wm density | grep -oE '[0-9]+' | tail -1))) # 160 is one pixel per point
-top=$(value insets | cut -d' ' -f2)
+top() { value insets | cut -d' ' -f2; }
 px() { awk "BEGIN { printf \"%d\", ($1) * $scale / 160 }"; }
-tap() { $adb shell input tap "$(px "$1")" "$(px "$top + $2")"; }
+tap() { $adb shell input tap "$(px "$1")" "$(px "$(top) + $2")"; }
+# The button should be drawn from one side to the other.
+blue() { # x y, in points
+  local at; at=$(($(px "$2") * $(od -An -tu4 -N4 "$shots/raw") + $(px "$1")))
+  read -r r _ b _ < <(od -An -tu1 -j $((16 + at * 4)) -N4 "$shots/raw")
+  [ "$b" -gt 180 ] && [ "$r" -lt 120 ]
+}
+drawn() {
+  local left top right _; read -r left top right _ <<< "$(value insets)"
+  $adb exec-out screencap > "$shots/raw"
+  local w; w=$(value size)
+  blue "$left + 30" "$top + 18" && blue "${w%x*} - $right - 30" "$top + 18"
+}
+until_ok "draws" drawn # rather than the splash screen
+shot start
 tap 200 28
 until_ok "tap" is clicks 1
 tap 200 72
@@ -52,7 +65,7 @@ shot typed
 $adb shell input keyevent KEYCODE_BACK
 closed() { ! bottom; }
 until_ok "keyboard closes" closed
-for _ in 1 2; do $adb shell input swipe "$(px 200)" "$(px "$top + 500")" "$(px 200)" "$(px "$top + 250")" 120; done
+for _ in 1 2; do $adb shell input swipe "$(px 200)" "$(px "$(top) + 500")" "$(px 200)" "$(px "$(top) + 250")" 120; done
 until_ok "swipe" above top 5
 shot swiped
 $adb shell cmd uimode night yes
@@ -61,18 +74,6 @@ $adb shell settings put system accelerometer_rotation 0
 $adb shell settings put system user_rotation 1
 wide() { local s; s=$(value size); [ "${s%x*}" != "$s" ] && [ "$(echo "${s%x*}" | cut -d. -f1)" -gt "$(echo "${s#*x}" | cut -d. -f1)" ]; }
 until_ok "rotates" wide
-# The button should be drawn from one side to the other.
-blue() { # x y, in points
-  local at; at=$(($(px "$2") * $(od -An -tu4 -N4 "$shots/raw") + $(px "$1")))
-  read -r r _ b _ < <(od -An -tu1 -j $((16 + at * 4)) -N4 "$shots/raw")
-  [ "$b" -gt 180 ] && [ "$r" -lt 120 ]
-}
-drawn() {
-  local left top right _; read -r left top right _ <<< "$(value insets)"
-  $adb exec-out screencap > "$shots/raw"
-  local w; w=$(value size)
-  blue "$left + 30" "$top + 18" && blue "${w%x*} - $right - 30" "$top + 18"
-}
 until_ok "draws at the new size" drawn
 rm -f "$shots/raw"
 shot rotated
