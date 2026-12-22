@@ -61,7 +61,9 @@ type Core struct {
 	wantReveal     string
 	caretFrom      float64 // when the caret last moved, so it stays lit while typing
 	animating      bool
-	virtualDirty   bool
+	insets         [4]float64 // see setInsets
+	inputEpoch     int        // see window.Input
+	touch          touchState
 }
 
 type hostState struct {
@@ -137,6 +139,7 @@ type node struct {
 	exiting                  bool
 	placed                   bool
 	seenW, seenH             float64
+	rows                     [2]int // built for a virtual list
 }
 
 func (n *node) text() string {
@@ -170,6 +173,24 @@ func (c *Core) Resize(w, h, scale float64) {
 	if w != c.w || h != c.h || scale != c.env.Scale {
 		c.w, c.h, c.env.Scale = w, h, scale
 		c.dirty, c.resized = true, true
+		c.revealInput()
+	}
+}
+
+// setInsets pads the root clear of system bars and keyboards, which its background still reaches
+// under. The order is left, top, right, bottom.
+func (c *Core) setInsets(in [4]float64) {
+	if in != c.insets {
+		c.insets = in
+		c.dirty, c.resized = true, true
+		c.revealInput()
+	}
+}
+
+// revealInput keeps the field being typed in on screen when the room for it changes.
+func (c *Core) revealInput() {
+	if c.focus != nil && c.focus.el.input != nil {
+		c.wantReveal = c.focus.path
 	}
 }
 
@@ -194,6 +215,8 @@ func (c *Core) advance(dt float64) {
 }
 
 func (c *Core) paintFrame() {
+	c.flush()
+	c.glide()
 	c.flush()
 	c.paint()
 }
@@ -235,10 +258,17 @@ func (n *node) walk(f func(*node)) {
 }
 
 func (c *Core) commit() {
-	c.dirty, c.virtualDirty = false, false
+	c.dirty = false
 	el := c.view(&Cx{c})
 	if el == nil {
 		el = Box()
+	}
+	if c.insets != ([4]float64{}) {
+		inner := *el
+		for i, d := range c.insets {
+			inner.style.Pad[i] += d
+		}
+		el = &inner
 	}
 	instant := !c.mounted || c.resized
 	if c.pendInstant != nil {
@@ -272,9 +302,6 @@ func (c *Core) commit() {
 			w, h := n.lay.W, n.lay.H
 			c.do(func(tx *Tx) { n.el.onLayout(w, h, tx) })
 		}
-	}
-	if c.virtualDirty {
-		c.dirty = true
 	}
 	if c.pointer.inside {
 		c.rehover()
@@ -574,32 +601,41 @@ func (c *Core) fadeCurve(s motion.Spring) motion.Curve {
 	return s
 }
 
+// overscan is how many rows a virtual list keeps ready past each edge.
 const overscan = 4
 
-func (c *Core) virtualWindow(n *node) (first, last int) {
+// virtualWindow is the rows of n in view: first where its viewport is now, then where it is going.
+func (c *Core) virtualWindow(n *node) (now, to [2]int) {
 	v := n.el.virtual
-	top, height := 0.0, c.h
-	y := 0.0
+	height, y := c.h, 0.0
+	at, going := 0.0, 0.0
 	for p := n; p.parent != nil; p = p.parent {
 		y += p.lay.Y
 		if s := p.parent.scroll; s != nil {
-			top = s.pos[1].Target() - y
+			at, going = s.pos[1].Value(c.now)-y, s.pos[1].Target()-y
 			if p.parent.lay.H > 0 {
 				height = p.parent.lay.H
 			}
 			break
 		}
 	}
-	first = max(int(top/v.rowH)-overscan, 0)
-	last = min(int(math.Ceil((top+height)/v.rowH))+overscan, v.n)
-	return min(first, v.n), max(last, first)
+	rows := func(top float64) [2]int {
+		first := min(max(int(top/v.rowH)-overscan, 0), v.n)
+		return [2]int{first, max(min(int(math.Ceil((top+height)/v.rowH))+overscan, v.n), first)}
+	}
+	return rows(at), rows(going)
 }
 
 func (c *Core) virtualRows(n *node) []*El {
 	v := n.el.virtual
-	first, last := c.virtualWindow(n)
-	rows := make([]*El, 0, last-first)
-	for i := first; i < last; i++ {
+	now, to := c.virtualWindow(n)
+	n.rows = now
+	var rows []*El
+	for i := min(now[0], to[0]); i < max(now[1], to[1]); i++ {
+		if (i < now[0] || i >= now[1]) && (i < to[0] || i >= to[1]) {
+			i = max(now[0], to[0]) - 1 // skip what the scroll will fly past
+			continue
+		}
 		row := v.build(i)
 		if row == nil {
 			continue
@@ -607,6 +643,20 @@ func (c *Core) virtualRows(n *node) []*El {
 		rows = append(rows, Box(row.Grow(1)).Key(v.key(i)).Absolute(0, float64(i)*v.rowH).WFull().H(v.rowH))
 	}
 	return rows
+}
+
+// glide asks for the rows that moving lists have reached.
+func (c *Core) glide() {
+	if c.root == nil || !c.animating || c.dirty {
+		return
+	}
+	c.root.walk(func(n *node) {
+		if n.el.virtual != nil && !n.exiting {
+			if now, _ := c.virtualWindow(n); now != n.rows {
+				c.dirty = true
+			}
+		}
+	})
 }
 
 // lookup finds the node whose key path is key or ends in "/"+key, the first in tree order.

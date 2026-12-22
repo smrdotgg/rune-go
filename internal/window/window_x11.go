@@ -1,5 +1,8 @@
-// Package x11 opens a window on an X server and shows pixels in it, without cgo.
-package x11
+//go:build (linux && !android) || freebsd || netbsd || openbsd || dragonfly
+
+package window
+
+// An X11 window, without cgo.
 
 import (
 	"errors"
@@ -17,38 +20,10 @@ import (
 	"github.com/jezek/xgb/xproto"
 )
 
-// Kind is what an [Event] reports.
-type Kind uint8
-
-const (
-	Close Kind = iota
-	Expose
-	Resize
-	State
-	Move
-	Leave
-	Down
-	Up
-	Wheel
-	Key
-)
-
-// Mods are held modifier keys.
-type Mods struct{ Shift, Ctrl, Alt, Super bool }
-
-// Event is something that happened to the window. Coordinates are in points.
-type Event struct {
-	Kind                  Kind
-	X, Y, DX, DY          float64
-	Key, Text             string
-	Mods                  Mods
-	Maximized, FullScreen bool
-}
-
-// Window is an open window. Its methods belong to one goroutine.
-type Window struct {
-	// Events closes when the connection does.
-	Events chan Event
+// x11Window implements Window.
+type x11Window struct {
+	events chan Event // closes when the connection does
+	wake   chan struct{}
 
 	c     *xgb.Conn
 	setup *xproto.SetupInfo
@@ -79,8 +54,7 @@ var atomNames = []string{"WM_PROTOCOLS", "WM_DELETE_WINDOW", "_NET_WM_PING", "_N
 	"_NET_WM_STATE", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_FULLSCREEN",
 	"_NET_WM_PID", "CLIPBOARD", "TARGETS", "INCR", "RUNE_PASTE"}
 
-// Open shows a window of w × h points. A zero scale follows the display.
-func Open(title string, w, h, scale float64) (*Window, error) {
+func openX11(title string, w, h, scale float64) (*x11Window, error) {
 	if os.Getenv("DISPLAY") == "" {
 		return nil, errors.New("no display: DISPLAY is not set (use --snap to render without a window)")
 	}
@@ -89,7 +63,7 @@ func Open(title string, w, h, scale float64) (*Window, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot reach the X server at %s: %w", os.Getenv("DISPLAY"), err)
 	}
-	win, err := open(c, title, w, h, scale)
+	win, err := newX11(c, title, w, h, scale)
 	if err != nil {
 		c.Close()
 		return nil, err
@@ -97,10 +71,10 @@ func Open(title string, w, h, scale float64) (*Window, error) {
 	return win, nil
 }
 
-func open(c *xgb.Conn, title string, w, h, scale float64) (*Window, error) {
+func newX11(c *xgb.Conn, title string, w, h, scale float64) (*x11Window, error) {
 	setup := xproto.Setup(c)
 	screen := setup.DefaultScreen(c)
-	x := &Window{Events: make(chan Event), c: c, setup: setup, root: screen.Root, depth: screen.RootDepth,
+	x := &x11Window{events: make(chan Event), wake: make(chan struct{}, 1), c: c, setup: setup, root: screen.Root, depth: screen.RootDepth,
 		atoms: map[string]xproto.Atom{}, curs: map[uint8]xproto.Cursor{}, in: make(chan Event, 64), paste: make(chan string, 1)}
 	if err := x.checkVisual(screen); err != nil {
 		return nil, err
@@ -162,7 +136,7 @@ func open(c *xgb.Conn, title string, w, h, scale float64) (*Window, error) {
 	return x, nil
 }
 
-func (x *Window) checkVisual(screen *xproto.ScreenInfo) error {
+func (x *x11Window) checkVisual(screen *xproto.ScreenInfo) error {
 	bpp := byte(0)
 	for _, f := range x.setup.PixmapFormats {
 		if f.Depth == x.depth {
@@ -198,11 +172,11 @@ func displayScale(c *xgb.Conn, root xproto.Window) float64 {
 	return 1
 }
 
-func (x *Window) setProp(prop, typ xproto.Atom, format byte, data []byte) {
+func (x *x11Window) setProp(prop, typ xproto.Atom, format byte, data []byte) {
 	xproto.ChangeProperty(x.c, xproto.PropModeReplace, x.win, prop, typ, format, uint32(len(data)/int(format/8)), data)
 }
 
-func (x *Window) setAtoms(prop string, vals ...string) {
+func (x *x11Window) setAtoms(prop string, vals ...string) {
 	data := make([]byte, 4*len(vals))
 	for i, v := range vals {
 		xgb.Put32(data[4*i:], uint32(x.atoms[v]))
@@ -211,40 +185,40 @@ func (x *Window) setAtoms(prop string, vals ...string) {
 }
 
 // Close destroys the window.
-func (x *Window) Close() {
+func (x *x11Window) Close() {
 	x.mu.Lock()
 	x.closed = true
 	x.mu.Unlock()
 	x.c.Close()
 }
 
-// Err is why the connection ended, or nil after [Window.Close].
-func (x *Window) Err() error {
+// Err is why the connection ended, or nil after [x11Window.Close].
+func (x *x11Window) Err() error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	return x.err
 }
 
 // Size is the window's size in points and its scale.
-func (x *Window) Size() (w, h, scale float64) {
+func (x *x11Window) Size() (w, h, scale float64) {
 	pw, ph := x.Pixels()
 	return float64(pw) / x.scale, float64(ph) / x.scale, x.scale
 }
 
 // Pixels is the window's size in device pixels.
-func (x *Window) Pixels() (w, h int) {
+func (x *x11Window) Pixels() (w, h int) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	return x.w, x.h
 }
 
 // SetTitle renames the window.
-func (x *Window) SetTitle(s string) {
+func (x *x11Window) SetTitle(s string) {
 	x.setProp(x.atoms["_NET_WM_NAME"], x.atoms["UTF8_STRING"], 8, []byte(s))
 	x.setProp(xproto.AtomWmName, xproto.AtomString, 8, []byte(s))
 }
 
-func (x *Window) wmState(on bool, a, b xproto.Atom) {
+func (x *x11Window) wmState(on bool, a, b xproto.Atom) {
 	op := uint32(0)
 	if on {
 		op = 1
@@ -255,19 +229,19 @@ func (x *Window) wmState(on bool, a, b xproto.Atom) {
 }
 
 // SetMaximized asks the window manager to maximize or restore the window.
-func (x *Window) SetMaximized(on bool) {
+func (x *x11Window) SetMaximized(on bool) {
 	x.wmState(on, x.atoms["_NET_WM_STATE_MAXIMIZED_VERT"], x.atoms["_NET_WM_STATE_MAXIMIZED_HORZ"])
 }
 
 // SetFullScreen asks the window manager to enter or leave full screen.
-func (x *Window) SetFullScreen(on bool) { x.wmState(on, x.atoms["_NET_WM_STATE_FULLSCREEN"], 0) }
+func (x *x11Window) SetFullScreen(on bool) { x.wmState(on, x.atoms["_NET_WM_STATE_FULLSCREEN"], 0) }
 
-// Glyphs in the standard X cursor font, by [Window.SetCursor] shape: arrow, arrow, hand, text,
+// Glyphs in the standard X cursor font, by [x11Window.SetCursor] shape: arrow, arrow, hand, text,
 // horizontal resize, vertical resize.
 var cursorGlyphs = [...]uint16{68, 68, 60, 152, 108, 116}
 
 // SetCursor changes the pointer's shape.
-func (x *Window) SetCursor(shape uint8) {
+func (x *x11Window) SetCursor(shape uint8) {
 	if int(shape) >= len(cursorGlyphs) {
 		shape = 0
 	}
@@ -291,7 +265,7 @@ func (x *Window) SetCursor(shape uint8) {
 }
 
 // Present shows the given area of a w × h RGBA image, and returns once the server has it.
-func (x *Window) Present(rgba []byte, w, h, x0, y0, x1, y1 int) {
+func (x *x11Window) Present(rgba []byte, w, h, x0, y0, x1, y1 int) {
 	x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, w), min(y1, h)
 	cw := x1 - x0
 	if cw <= 0 || y1 <= y0 {
@@ -322,7 +296,7 @@ func (x *Window) Present(rgba []byte, w, h, x0, y0, x1, y1 int) {
 }
 
 // Copy puts s on the clipboard.
-func (x *Window) Copy(s string) {
+func (x *x11Window) Copy(s string) {
 	x.mu.Lock()
 	x.clip, x.owned = s, true
 	x.mu.Unlock()
@@ -330,7 +304,7 @@ func (x *Window) Copy(s string) {
 }
 
 // Paste returns the clipboard's text.
-func (x *Window) Paste() string {
+func (x *x11Window) Paste() string {
 	x.mu.Lock()
 	s, owned := x.clip, x.owned
 	x.mu.Unlock()
@@ -352,18 +326,18 @@ func (x *Window) Paste() string {
 
 // pump queues events without bound, so the reader can keep serving the clipboard while the app
 // is busy, and merges runs of pointer moves.
-func (x *Window) pump() {
+func (x *x11Window) pump() {
 	var q []Event
 	for {
 		var out chan Event
 		var head Event
 		if len(q) > 0 {
-			out, head = x.Events, q[0]
+			out, head = x.events, q[0]
 		}
 		select {
 		case ev, ok := <-x.in:
 			if !ok {
-				close(x.Events)
+				close(x.events)
 				return
 			}
 			if n := len(q); n > 0 && ev.Kind == q[n-1].Kind && (ev.Kind == Move || ev.Kind == Expose || ev.Kind == Resize) {
@@ -382,9 +356,7 @@ func modsOf(state uint16) Mods {
 		Alt: state&xproto.ModMask1 != 0, Super: state&xproto.ModMask4 != 0}
 }
 
-const wheelStep = 48 // points per notch
-
-func (x *Window) read() {
+func (x *x11Window) read() {
 	defer close(x.in)
 	for {
 		ev, xerr := x.c.WaitForEvent()
@@ -493,14 +465,14 @@ func (x *Window) read() {
 	}
 }
 
-func (x *Window) deliver(s string) {
+func (x *x11Window) deliver(s string) {
 	select {
 	case x.paste <- s:
 	default:
 	}
 }
 
-func (x *Window) takePaste() (s string, incremental bool) {
+func (x *x11Window) takePaste() (s string, incremental bool) {
 	r, err := xproto.GetProperty(x.c, true, x.win, x.atoms["RUNE_PASTE"], xproto.GetPropertyTypeAny, 0, 1<<26).Reply()
 	if err != nil {
 		return "", false
@@ -511,7 +483,7 @@ func (x *Window) takePaste() (s string, incremental bool) {
 	return string(r.Value), false
 }
 
-func (x *Window) readState() {
+func (x *x11Window) readState() {
 	r, err := xproto.GetProperty(x.c, false, x.win, x.atoms["_NET_WM_STATE"], xproto.AtomAtom, 0, 64).Reply()
 	if err != nil {
 		return
@@ -529,7 +501,7 @@ func (x *Window) readState() {
 }
 
 // serve answers another app's request for the clipboard.
-func (x *Window) serve(e xproto.SelectionRequestEvent) {
+func (x *x11Window) serve(e xproto.SelectionRequestEvent) {
 	x.mu.Lock()
 	text := x.clip
 	x.mu.Unlock()
@@ -559,4 +531,63 @@ func (x *Window) serve(e xproto.SelectionRequestEvent) {
 		reply.Property = xproto.AtomNone
 	}
 	xproto.SendEvent(x.c, false, e.Requestor, 0, string(reply.Bytes()))
+}
+
+// Insets implements [Window].
+func (x *x11Window) Insets() [4]float64 { return [4]float64{} }
+
+// Dark implements [Window]. X has no standard place to ask.
+func (x *x11Window) Dark() (dark, known bool) { return false, false }
+
+// SetInput implements [Window]. Dead keys are composed here, so there is nothing to tell X.
+func (x *x11Window) SetInput(Input) {}
+
+// Wake implements [Window].
+func (x *x11Window) Wake() {
+	select {
+	case x.wake <- struct{}{}:
+	default:
+	}
+}
+
+// MacKeys reports whether shortcuts use Command, as on a Mac.
+func MacKeys() bool { return false }
+
+// Run opens a window and runs the client in it until either closes.
+func Run(o Options, c Client) error {
+	x, err := openX11(o.Title, o.W, o.H, o.Scale)
+	if err != nil {
+		return err
+	}
+	defer x.Close()
+	c.Open(x)
+	timer := time.NewTimer(0)
+	for {
+		wait, done := c.Frame()
+		if done {
+			return nil
+		}
+		var tick <-chan time.Time
+		if wait >= 0 {
+			timer.Reset(wait)
+			tick = timer.C
+		}
+		select {
+		case ev, ok := <-x.events:
+			for more := true; more; {
+				if !ok {
+					return x.Err()
+				}
+				c.Event(ev)
+				select {
+				case ev, ok = <-x.events:
+				default:
+					more = false
+				}
+			}
+		case <-x.wake:
+		case <-tick:
+		}
+		timer.Stop()
+	}
 }

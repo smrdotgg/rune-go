@@ -1,4 +1,6 @@
-package x11
+//go:build (linux && !android) || freebsd || netbsd || openbsd || dragonfly
+
+package window
 
 import (
 	"bufio"
@@ -37,8 +39,8 @@ func display(t *testing.T) {
 
 func TestClipboardBetweenApps(t *testing.T) {
 	display(t)
-	open := func() *Window {
-		w, err := Open("test", 100, 80, 2)
+	open := func() *x11Window {
+		w, err := openX11("test", 100, 80, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,5 +75,18 @@ func TestShortcutsIgnoreShiftAndCapsLock(t *testing.T) {
 		if key, text := k.lookup(c.code, c.state); key != c.key || text != c.text {
 			t.Errorf("code %d state %d: %q %q, want %q %q", c.code, c.state, key, text, c.key, c.text)
 		}
+	}
+}
+
+func TestDeadKeysCompose(t *testing.T) {
+	k := keymap{first: 8, per: 1, syms: []xproto.Keysym{0xfe51, 'e', 'k'}}
+	if key, _ := k.lookup(8, 0); key != "" {
+		t.Errorf("the accent alone typed %q", key)
+	}
+	if _, text := k.lookup(9, 0); text != "é" {
+		t.Errorf("accent then e typed %q", text)
+	}
+	if _, text := k.lookup(9, 0); text != "e" {
+		t.Errorf("the accent stuck: %q", text)
 	}
 }

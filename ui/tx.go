@@ -1,11 +1,11 @@
 package ui
 
 import (
-	"github.com/smrdotgg/rune-go/tok"
 	"math"
-	"runtime"
 
+	"github.com/smrdotgg/rune-go/internal/window"
 	"github.com/smrdotgg/rune-go/motion"
+	"github.com/smrdotgg/rune-go/tok"
 )
 
 // Tx is passed to handlers. It shapes how the change they make is shown and asks the window for
@@ -106,9 +106,12 @@ type Env struct {
 // Mods are held modifier keys.
 type Mods struct{ Shift, Ctrl, Alt, Super bool }
 
+// macKeys follows Apple's shortcuts and text-editing keys.
+var macKeys = window.MacKeys()
+
 // Cmd is the platform's shortcut modifier: Command on macOS, Control elsewhere.
 func (m Mods) Cmd() bool {
-	if runtime.GOOS == "darwin" {
+	if macKeys {
 		return m.Super
 	}
 	return m.Ctrl

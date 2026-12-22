@@ -1,10 +1,14 @@
-package x11
+//go:build (linux && !android) || freebsd || netbsd || openbsd || dragonfly
+
+package window
 
 import (
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jezek/xgb"
 	"github.com/jezek/xgb/xproto"
+	"golang.org/x/text/unicode/norm"
 )
 
 // keymap turns key codes into names and text using the server's own layout.
@@ -12,6 +16,7 @@ type keymap struct {
 	first byte
 	per   int
 	syms  []xproto.Keysym
+	dead  rune // a dead key waiting for its letter, as a combining mark
 }
 
 func (k *keymap) load(c *xgb.Conn, setup *xproto.SetupInfo) error {
@@ -50,6 +55,14 @@ func (k *keymap) lookup(code byte, state uint16) (key, text string) {
 			s = up
 		}
 	}
+	if mark := deadKeys[s]; mark != 0 {
+		k.dead = mark
+		return "", ""
+	}
+	dead := k.dead
+	if s < 0xffe1 || s > 0xffee { // Shift and the like may come in between
+		k.dead = 0
+	}
 	if name, ok := named[s]; ok {
 		if name == " " {
 			return name, plain(" ", state)
@@ -73,7 +86,18 @@ func (k *keymap) lookup(code byte, state uint16) (key, text string) {
 			return string(unicode.ToLower(b)), ""
 		}
 	}
+	if dead != 0 {
+		if both := norm.NFC.String(string(r) + string(dead)); utf8.RuneCountInString(both) == 1 {
+			return both, plain(both, state)
+		}
+	}
 	return string(r), plain(string(r), state)
+}
+
+// deadKeys are the accents that wait for a letter.
+var deadKeys = map[xproto.Keysym]rune{
+	0xfe50: 0x300, 0xfe51: 0x301, 0xfe52: 0x302, 0xfe53: 0x303, 0xfe54: 0x304, 0xfe55: 0x306, 0xfe56: 0x307,
+	0xfe57: 0x308, 0xfe58: 0x30a, 0xfe59: 0x30b, 0xfe5a: 0x30c, 0xfe5b: 0x327, 0xfe5c: 0x328, 0xfe60: 0x323,
 }
 
 func plain(s string, state uint16) string {

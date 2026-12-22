@@ -83,6 +83,7 @@ type shaped struct {
 
 // Engine shapes and caches text. It is not safe for concurrent use.
 type Engine struct {
+	browser browser
 	fonts   fonts
 	shaper  shaping.HarfbuzzShaper
 	seg     shaping.Segmenter
@@ -212,6 +213,7 @@ func (e *Engine) shape(k shapeKey, face *font.Face) *shaped {
 			Size: fixed.I(refSize), Language: language.NewLanguage("en")}
 		for _, part := range e.seg.Split(in, resolver{&e.fonts, face}) {
 			run := e.shaper.Shape(part)
+			e.browser.patch(&run, sh.runes, k.weight)
 			if k.tracking != 0 {
 				run.AddLetterSpacing(fixed.Int26_6(k.tracking*refSize*64), false, false)
 			}

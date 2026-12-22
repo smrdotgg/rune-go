@@ -209,3 +209,68 @@ func BenchmarkFrame(b *testing.B) {
 		rt.Frame(1. / 60)
 	}
 }
+
+func TestSwipeScrollsAndGlides(t *testing.T) {
+	pressed := 0
+	rt := NewRuntime(new(int), func(*int, *Cx) *El {
+		return Col(VirtualRows(200, 40, func(i int) string { return fmt.Sprint("r", i) }, func(i int) *El {
+			return Box().Focusable().OnPress(func(*Tx) { pressed++ }).WFull().HFull()
+		})).Key("list").WFull().HFull().Scroll(ScrollSpec{})
+	}, 200, 300, Env{})
+	rt.Frame(0)
+	at := func() float64 { return rt.lookup("list").scroll.pos[1].Value(rt.now) }
+
+	rt.TouchDown(100, 250)
+	for y := 240.0; y >= 100; y -= 10 {
+		rt.Frame(1.0 / 120)
+		rt.TouchMove(100, y+5)
+		rt.TouchMove(100, y) // two in one frame
+	}
+	dragged := at()
+	if dragged < 120 || dragged > 150 {
+		t.Errorf("a 150-point swipe scrolled %.0f", dragged)
+	}
+	rt.TouchUp(100, 100)
+	for range 30 {
+		rt.Frame(1.0 / 60)
+	}
+	if at() < dragged+100 {
+		t.Errorf("the list stopped dead at %.0f", at())
+	}
+	if !rt.Animating() {
+		t.Fatal("the glide ended too soon")
+	}
+	caught := at()
+	rt.TouchDown(100, 100)
+	rt.TouchUp(100, 100)
+	for range 30 {
+		rt.Frame(1.0 / 60)
+	}
+	if at() != caught || pressed != 0 {
+		t.Errorf("a tap should only stop the glide: moved %.1f, pressed %d", at()-caught, pressed)
+	}
+	rt.TouchDown(100, 100)
+	rt.TouchUp(100, 100)
+	if pressed != 1 {
+		t.Errorf("a tap at rest pressed %d times", pressed)
+	}
+}
+
+func TestInputMethodComposes(t *testing.T) {
+	edit := NewTextEdit("ab")
+	rt := NewRuntime(new(int), func(*int, *Cx) *El { return Col(TextInput(&edit).Key("f")).WFull() }, 200, 100, Env{})
+	rt.Frame(0)
+	rt.PointerDown(5, 5)
+	rt.PointerUp(5, 5)
+	rt.Key(KeyEvent{Key: "Home"})
+	rt.Key(KeyEvent{Key: "ArrowRight"})
+	rt.Compose("にほ")
+	rt.Frame(0)
+	if got := rt.lookup("f").el.input.shown(); got != "aにほb" || edit.Text() != "ab" {
+		t.Errorf("composing shows %q over %q", got, edit.Text())
+	}
+	rt.Insert("日本")
+	if edit.Text() != "a日本b" || edit.preedit != nil {
+		t.Errorf("composed %q", edit.Text())
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -122,6 +123,9 @@ func (r resolver) ResolveFace(c rune) *font.Face {
 
 // find looks an unusual character up in the installed fonts.
 func (f *fonts) find(c rune) *font.Face {
+	if runtime.GOOS == "js" {
+		return nil // the browser draws it
+	}
 	face := f.scan().ResolveFace(c)
 	if face == nil {
 		return nil

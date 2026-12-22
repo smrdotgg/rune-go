@@ -288,11 +288,22 @@ func (c *Core) CancelPointer() {
 	c.release()
 }
 
-// Wheel scrolls whatever is under (x, y) by a distance in points.
+// Wheel scrolls whatever is under (x, y) by a distance in points, on a spring.
 func (c *Core) Wheel(x, y, dx, dy float64) {
 	c.PointerMove(x, y)
 	c.refresh()
-	n := c.target(x, y)
+	c.pan(c.target(x, y), dx, dy, false)
+}
+
+// Scroll is [Core.Wheel] for a device whose own movement is already smooth, such as a trackpad.
+func (c *Core) Scroll(x, y, dx, dy float64) {
+	c.PointerMove(x, y)
+	c.refresh()
+	c.pan(c.target(x, y), dx, dy, true)
+}
+
+// pan scrolls the nearest viewport around n that has room to move.
+func (c *Core) pan(n *node, dx, dy float64, direct bool) {
 	for ; n != nil; n = n.parent {
 		s := n.scroll
 		if s == nil {
@@ -301,13 +312,16 @@ func (c *Core) Wheel(x, y, dx, dy float64) {
 		axis, d := 1, dy
 		if n.el.scroll.Horizontal {
 			axis = 0
-			if d = dx; d == 0 {
+			if d = dx; d == 0 && !direct {
 				d = dy
 			}
 		}
 		at := s.pos[axis].Target()
 		if to := min(max(at+d, 0), s.max[axis]); to != at {
 			c.scrollTo(n, axis, to)
+			if direct {
+				s.pos[axis].Snap(to)
+			}
 			return
 		}
 	}
@@ -448,47 +462,58 @@ func (c *Core) moveFocus(back bool) {
 }
 
 // Key routes a key press: the focused element and its ancestors, then dialogs and menus, the
-// app's own handler, and last the built-in behaviour.
-func (c *Core) Key(ev KeyEvent) {
+// app's own handler, and last the built-in behaviour. It reports whether anything used it.
+func (c *Core) Key(ev KeyEvent) bool {
 	c.refresh()
 	if ev.Key == "Escape" && (c.pointer.drag != nil || c.pointer.pressed != nil) {
 		c.CancelPointer()
-		return
+		return true
 	}
 	for n := c.focus; n != nil; n = n.parent {
 		if n.el.onKey != nil && !n.isDisabled() && c.offer(n.el.onKey, ev) {
-			return
+			return true
 		}
 	}
 	if c.focus != nil && c.focus.el.input != nil && c.editKey(c.focus, ev) {
-		return
+		return true
 	}
 	surface := c.surface()
 	if ev.Key == "Escape" && surface != nil {
 		c.do(surface.el.dismiss.fn)
-		return
+		return true
 	}
 	if surface != nil && c.focus == nil {
 		if surface.el.onKey != nil && c.offer(surface.el.onKey, ev) {
-			return
+			return true
 		}
 	}
 	if (surface == nil || !surface.el.dismiss.modal) && c.onKey != nil && c.offer(c.onKey, ev) {
-		return
+		return true
 	}
 	switch ev.Key {
 	case "Tab":
 		c.moveFocus(ev.Mods.Shift)
 	case "Escape":
+		if c.focus == nil {
+			return false
+		}
 		c.setFocus(nil, false)
 	case " ", "Enter":
-		if n := c.focus; n != nil && n.el.onPress != nil && !n.isDisabled() {
-			c.focusVisible = true
-			c.do(n.el.onPress)
+		n := c.focus
+		if n == nil || n.el.onPress == nil || n.isDisabled() || ev.Mods.Cmd() || ev.Mods.Alt {
+			return false
 		}
+		c.focusVisible = true
+		c.do(n.el.onPress)
 	case "PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown":
+		if ev.Mods != (Mods{}) {
+			return false
+		}
 		c.keyScroll(ev.Key)
+	default:
+		return false
 	}
+	return true
 }
 
 func (c *Core) offer(f func(KeyEvent, *Tx) bool, ev KeyEvent) bool {

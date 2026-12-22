@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"sync"
+
+	"github.com/smrdotgg/rune-go/internal/window"
 )
 
 // App describes an app with state S.
@@ -41,19 +43,14 @@ func (h *Handle[S]) Update(f func(*S, *Tx)) { h.q.push(func(tx *Tx) { f(h.state,
 type queue struct {
 	mu   sync.Mutex
 	fs   []func(*Tx)
-	wake chan struct{}
+	wake func()
 }
-
-func newQueue() *queue { return &queue{wake: make(chan struct{}, 1)} }
 
 func (q *queue) push(f func(*Tx)) {
 	q.mu.Lock()
 	q.fs = append(q.fs, f)
 	q.mu.Unlock()
-	select {
-	case q.wake <- struct{}{}:
-	default:
-	}
+	q.wake()
 }
 
 func (q *queue) drain(c *Core) {
@@ -125,8 +122,8 @@ func (a App[S]) run(args []string) error {
 	if o.headless() {
 		return rt.Core.headless(&o)
 	}
-	q := newQueue()
-	return rt.Core.window(a.Title, o.scale, q, func() {
+	q := &queue{}
+	return rt.Core.window(window.Options{Title: a.Title, W: a.Width, H: a.Height, Scale: o.scale}, q, func() {
 		if a.OnReady != nil {
 			a.OnReady(&Handle[S]{rt.State, q})
 		}

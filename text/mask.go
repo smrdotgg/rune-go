@@ -48,6 +48,9 @@ func (e *Engine) Mask(face *font.Face, id font.GID, size, x float64, hint bool) 
 }
 
 func (e *Engine) rasterize(face *font.Face, id font.GID, size, sub float64, hint bool) *Mask {
+	if m, ok := e.browser.draw(uint32(id), size, sub); ok {
+		return m
+	}
 	k := float32(size / float64(face.Upem()))
 	out, ok := face.GlyphDataOutline(id)
 	if !ok || len(out.Segments) == 0 {

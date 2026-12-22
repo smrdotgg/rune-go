@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>{{title}}</title>
+<style>html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none }</style>
+{{head}}
+</head>
+<body>
+<script src="wasm_exec.js"></script>
+<script>
+(async () => {
+  const go = new Go(), url = "app.wasm";
+  let app;
+  try {
+    app = await WebAssembly.instantiateStreaming(fetch(url), go.importObject);
+  } catch { // a server that does not label the file as WebAssembly
+    app = await WebAssembly.instantiate(await (await fetch(url)).arrayBuffer(), go.importObject);
+  }
+  await go.run(app.instance);
+})();
+</script>
+</body>
+</html>

@@ -24,6 +24,7 @@ type TextEdit struct {
 	scroll        float64
 	goalX         float64
 	hasGoal       bool
+	preedit       []rune // what an input method is composing at the caret
 }
 
 type editState struct {
@@ -226,11 +227,67 @@ func (e *El) OnChange(f func(*Tx)) *El { return e.onInput(func(i *inputSpec) { i
 // OnSubmit runs f on Enter.
 func (e *El) OnSubmit(f func(*Tx)) *El { return e.onInput(func(i *inputSpec) { i.onSubmit = f }) }
 
+// Insert types s, which an input method has finished composing, into the focused field.
+func (c *Core) Insert(s string) {
+	c.refresh()
+	n := c.focus
+	if n == nil || n.el.input == nil || n.isDisabled() {
+		c.TypeText(s)
+		return
+	}
+	in := n.el.input
+	in.edit.preedit = nil
+	if !in.multiline {
+		s = strings.ReplaceAll(s, "\n", " ")
+	}
+	c.caretFrom, c.dirty = c.wall, true
+	if s == "" {
+		return
+	}
+	in.edit.replace([]rune(s), false)
+	if in.onChange != nil {
+		c.do(in.onChange)
+	}
+}
+
+// Compose shows text an input method is still working on at the caret, or clears it.
+func (c *Core) Compose(s string) {
+	c.refresh()
+	n := c.focus
+	if n == nil || n.el.input == nil || n.isDisabled() {
+		return
+	}
+	e := n.el.input.edit
+	if a, b := e.Selection(); s != "" && a != b {
+		e.replace(nil, false)
+	}
+	e.preedit = []rune(s)
+	c.caretFrom, c.dirty = c.wall, true
+}
+
+// typing is where the focused field's caret is, for the system's input method.
+func (c *Core) typing() (in *inputSpec, x, y, h float64) {
+	n := c.focus
+	if n == nil || n.el.input == nil || !c.live(n) || n.isDisabled() {
+		return nil, 0, 0, 0
+	}
+	p, ox, oy := c.field(n)
+	l, cx := p.Caret(n.el.input.edit.shownCaret())
+	r := c.drawn(n)
+	return n.el.input, r.X0 + ox + cx, r.Y0 + oy + p.Lines[l].Top, n.el.input.style.Line()
+}
+
+func (e *TextEdit) shownCaret() int { return e.caret + len(e.preedit) }
+
 func (i *inputSpec) shown() string {
 	if i.secure {
-		return strings.Repeat("•", len(i.edit.text))
+		return strings.Repeat("•", len(i.edit.text)+len(i.edit.preedit))
 	}
-	return i.edit.Text()
+	e := i.edit
+	if len(e.preedit) == 0 {
+		return e.Text()
+	}
+	return string(e.text[:e.caret]) + string(e.preedit) + string(e.text[e.caret:])
 }
 
 func (c *Core) layoutInput(i *inputSpec, w float64) *text.Paragraph {
@@ -254,7 +311,7 @@ func (c *Core) field(n *node) (p *text.Paragraph, x, y float64) {
 	x, y = pad[0], pad[1]
 	if e := n.el.input.edit; !n.el.input.multiline {
 		// Keep the caret in view.
-		_, cx := p.Caret(e.caret)
+		_, cx := p.Caret(e.shownCaret())
 		if cx-e.scroll > w-2 {
 			e.scroll = cx - w + 2
 		}
@@ -266,6 +323,10 @@ func (c *Core) field(n *node) (p *text.Paragraph, x, y float64) {
 }
 
 func (c *Core) selectTo(n *node, x, y float64, extend bool) {
+	if e := n.el.input.edit; e.preedit != nil {
+		e.preedit = nil
+		c.inputEpoch++
+	}
 	p, ox, oy := c.field(n)
 	r := c.drawn(n)
 	n.el.input.edit.move(p.Index(x-r.X0-ox, y-r.Y0-oy), extend)
@@ -289,6 +350,19 @@ func (c *Core) editKey(n *node, ev KeyEvent) bool {
 	in := n.el.input
 	e, m := in.edit, ev.Mods
 	byWord := m.Ctrl || m.Alt
+	if macKeys {
+		byWord = m.Alt
+		if m.Super || m.Ctrl {
+			if to := map[string]string{"ArrowLeft": "Home", "ArrowRight": "End", "a": "Home", "e": "End"}[ev.Key]; to != "" && (m.Super == strings.HasPrefix(ev.Key, "Arrow")) {
+				ev.Key = to
+				m.Super, m.Ctrl = false, false
+			} else if to := map[string]string{"ArrowUp": "Home", "ArrowDown": "End"}[ev.Key]; to != "" && m.Super {
+				ev.Key = to
+				m.Super, m.Ctrl = false, true
+			}
+		}
+	}
+	e.preedit = nil
 	a, b := e.Selection()
 	c.caretFrom, c.animating = c.wall, true
 	before := len(e.undo)
@@ -366,6 +440,9 @@ func (c *Core) editKey(n *node, ev KeyEvent) bool {
 	case "Backspace":
 		if byWord {
 			erase(e.word(e.caret, true))
+		} else if m.Super && macKeys {
+			p, l, _ := line()
+			erase(p.Lines[l].Start)
 		} else {
 			erase(e.step(e.caret, true))
 		}
@@ -433,7 +510,7 @@ func (c *Core) paintInput(n *node, t xf, clip *raster.Clip) {
 	p, x, y := c.field(n)
 	t.x, t.y = t.x+x*t.k, t.y+y*t.k
 	left := func(*text.Line) float64 { return 0 }
-	if len(in.edit.text) == 0 && in.placeholder != "" {
+	if len(in.edit.text)+len(in.edit.preedit) == 0 && in.placeholder != "" {
 		hint := c.text.Layout(in.placeholder, in.style, text.Options{}, c.env.Scale)
 		c.glyphRun(hint, t, left, in.dim, clip)
 	}
@@ -455,8 +532,23 @@ func (c *Core) paintInput(n *node, t xf, clip *raster.Clip) {
 		}
 	}
 	c.glyphRun(p, t, left, n.ink.at(c.now), clip)
+	if pre := len(in.edit.preedit); pre > 0 {
+		// Underline what is not final yet.
+		for i := range p.Lines {
+			l := &p.Lines[i]
+			a, b := max(in.edit.caret, l.Start), min(in.edit.caret+pre, l.End)
+			if a >= b {
+				continue
+			}
+			_, x0 := p.Caret(a)
+			_, x1 := p.Caret(b)
+			y := t.y + (l.Baseline+2)*t.k
+			r := raster.Rect{X0: t.x + min(x0, x1)*t.k, X1: t.x + max(x0, x1)*t.k, Y0: y, Y1: y + max(t.k, 1)}
+			c.ops = append(c.ops, raster.Op{Rect: snap(r), Fill: n.ink.at(c.now), Clip: clip})
+		}
+	}
 	if focused && math.Mod(c.wall-c.caretFrom, 2*caretPeriod) < caretPeriod {
-		l, cx := p.Caret(in.edit.caret)
+		l, cx := p.Caret(in.edit.shownCaret())
 		w := max(math.Round(1.5*t.k), 1)
 		x := math.Round(t.x + cx*t.k)
 		r := raster.Rect{X0: x, X1: x + w, Y0: t.y + (p.Lines[l].Top+1)*t.k, Y1: t.y + (p.Lines[l].Top+lh-1)*t.k}

@@ -1,0 +1,59 @@
+name: test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, windows-11-arm, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} go test ./...
+      - name: Drive a real window
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} go test -count=1 -v ./internal/smoke
+        env:
+          RUNE_SMOKE: ${{ github.workspace }}/shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-${{ matrix.os }}
+          path: shots
+          if-no-files-found: ignore
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: GOOS=js GOARCH=wasm go vet ./...
+      - run: go run ./cmd/rune build -target web -o web ./internal/smoke
+      - run: npm install --no-save playwright-core
+        working-directory: internal/smoke/web
+      - run: node internal/smoke/web/test.mjs web shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-web
+          path: shots
+          if-no-files-found: ignore
