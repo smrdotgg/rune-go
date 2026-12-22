@@ -26,5 +26,10 @@ final class SmokeUITests: XCTestCase {
             at(200, 440).press(forDuration: 0.02, thenDragTo: at(200, 200), withVelocity: .fast, thenHoldForDuration: 0)
         }
         shot("swiped")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(1)
+        shot("rotated")
+        XCUIDevice.shared.orientation = .portrait
+        sleep(1)
     }
 }

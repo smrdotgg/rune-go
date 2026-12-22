@@ -20,6 +20,8 @@ TEST_RUNNER_TOP=$(value insets | cut -d' ' -f2) TEST_RUNNER_SHOTS=$shots xcodebu
 until_ok "tap" is clicks 1
 until_ok "typing" is one "Hello Yo"
 until_ok "swipe" above top 5
+turned() { grep -a 'smoke size=' "$log" | tr -d '"' | cut -d= -f2 | awk -Fx '$1 > $2 { wide = 1 } wide && $1 < $2 { back = 1 } END { exit !back }'; }
+until_ok "rotates and back" turned
 xcrun simctl io "$device" screenshot "$shots/ios-end.png"
 xcrun simctl ui "$device" appearance dark
 until_ok "turns dark" is dark true
