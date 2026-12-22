@@ -8,12 +8,19 @@ log=$shots/log.txt
 . "$(dirname "$0")/../lib.sh"
 sdk=$ANDROID_HOME bin=$ANDROID_HOME/cmdline-tools/latest/bin
 image="system-images;android-35;google_apis;x86_64"
-yes | "$bin/sdkmanager" --install "$image" emulator platform-tools > /dev/null
+export ANDROID_AVD_HOME=$HOME/.android/avd
+mkdir -p "$ANDROID_AVD_HOME"
+yes 2> /dev/null | "$bin/sdkmanager" --install "$image" emulator platform-tools > /dev/null
 echo no | "$bin/avdmanager" create avd -f -n test -k "$image" -d pixel_6 > /dev/null
 "$sdk/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$shots/emulator.txt" 2>&1 &
+emulator=$!
 adb=$sdk/platform-tools/adb
-$adb wait-for-device
-until [ "$($adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 1; done
+for i in $(seq 300); do
+  [ "$($adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && break
+  if [ "$i" = 300 ] || ! kill -0 $emulator 2> /dev/null; then echo "FAIL the emulator did not start"; cat "$shots/emulator.txt"; exit 1; fi
+  sleep 1
+done
+echo "booted in $SECONDS s"
 $adb shell settings put secure show_ime_with_hard_keyboard 1
 $adb shell settings put global hide_error_dialogs 1
 $adb install "$apk" || exit 1
