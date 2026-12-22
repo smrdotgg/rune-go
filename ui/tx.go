@@ -96,6 +96,13 @@ func (x *Cx) TimeScale(k float64) { x.c.timeScale = min(max(k, 0.01), 100) }
 // DefaultFocusRing sets the ring controls without their own draw.
 func (x *Cx) DefaultFocusRing(r Ring) { x.c.ring = r }
 
+// SafeArea is how much of each edge system bars, a notch or an on-screen keyboard cover. The root
+// element is already padded by it.
+func (x *Cx) SafeArea() (left, top, right, bottom float64) {
+	in := x.c.insets
+	return in[0], in[1], in[2], in[3]
+}
+
 // Env describes the surface a runtime draws on.
 type Env struct {
 	SystemDark bool

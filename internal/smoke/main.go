@@ -29,6 +29,8 @@ const row = 32
 func view(s *state, cx *ui.Cx) *ui.El {
 	k := kit.New(cx, cx.SystemDark(), 0)
 	report("dark", cx.SystemDark())
+	left, top, right, bottom := cx.SafeArea()
+	report("insets", fmt.Sprintf("%.1f %.1f %.1f %.1f", left, top, right, bottom))
 	report("clicks", s.clicks)
 	report("one", s.one.Text())
 	report("many", s.many.Text())

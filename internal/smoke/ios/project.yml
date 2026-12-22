@@ -1,0 +1,19 @@
+name: Smoke
+options:
+  bundleIdPrefix: com.example
+targets:
+  SmokeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources: [SmokeUITests.swift]
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      CODE_SIGNING_ALLOWED: NO
+schemes:
+  SmokeUITests:
+    build:
+      targets:
+        SmokeUITests: [test]
+    test:
+      targets: [SmokeUITests]

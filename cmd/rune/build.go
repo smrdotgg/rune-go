@@ -25,7 +25,9 @@ type bundle struct {
 	pkg, name, id, version, icon string
 	arch                         string // as Go spells it, or "" for the target's usual ones
 	out                          string
-	run                          bool
+	simulator                    bool   // iOS
+	sign, profile                string // iOS
+	keystore, keyAlias           string // Android
 }
 
 func build(args []string) error {
@@ -38,6 +40,11 @@ func build(args []string) error {
 	fl.StringVar(&b.id, "id", "", "bundle identifier, such as com.example.app")
 	fl.StringVar(&b.version, "version", "1.0", "version number")
 	fl.StringVar(&b.icon, "icon", "", "square PNG `file`, ideally 1024 pixels wide")
+	fl.BoolVar(&b.simulator, "simulator", false, "ios: build for the simulator")
+	fl.StringVar(&b.sign, "sign", "", "ios: code signing `identity`")
+	fl.StringVar(&b.profile, "profile", "", "ios: provisioning profile `file`")
+	fl.StringVar(&b.keystore, "keystore", "", "android: signing keystore `file`, whose password is in $RUNE_KEYSTORE_PASSWORD (default: a debug key)")
+	fl.StringVar(&b.keyAlias, "key", "", "android: `alias` of the signing key")
 	_ = fl.Parse(args)
 	b.pkg = "."
 	if fl.NArg() > 0 {

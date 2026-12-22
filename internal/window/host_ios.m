@@ -22,7 +22,7 @@ static RuneView *theView;
 @property double keyboard;
 @property int epoch;
 @property int timer;
-@property BOOL secure;
+@property BOOL typing;
 - (void)wake;
 - (void)layoutChanged;
 @end
@@ -186,6 +186,9 @@ static BOOL press(UIPress *p, BOOL typing) {
 	UITouch *t = self.touch;
 	self.touch = nil;
 	[self send:kUp touch:t];
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+		if (self.typing && !self.field.isFirstResponder) [self.field becomeFirstResponder]; // it was dismissed
+	});
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
 	if (!self.touch || ![touches containsObject:self.touch]) return;
@@ -251,6 +254,7 @@ void runeWake(void) {
 
 void runeSetInput(int active, int secure, int multiline, double x, double y, double h, int epoch) {
 	RuneField *f = theView.field;
+	theView.typing = active != 0;
 	f.frame = CGRectMake(x, y, 1, h > 0 ? h : 20);
 	if (epoch != theView.epoch) {
 		theView.epoch = epoch;

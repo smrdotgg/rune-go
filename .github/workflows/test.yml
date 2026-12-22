@@ -43,6 +43,49 @@ jobs:
           path: shots
           if-no-files-found: ignore
 
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go run ./cmd/rune build -target android -id com.example.smoke -o out ./internal/smoke
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk
+          path: out
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - run: internal/smoke/android/test.sh out/smoke.apk shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-android
+          path: shots
+          if-no-files-found: ignore
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go run ./cmd/rune build -target ios -simulator -id com.example.smoke -o out ./internal/smoke
+      - run: brew install xcodegen
+      - run: internal/smoke/ios/test.sh out/smoke.app shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-ios
+          path: shots
+          if-no-files-found: ignore
+
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 20
