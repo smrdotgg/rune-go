@@ -1,0 +1,7 @@
+*.test
+*.prof
+/hello
+/settings
+/todo
+/rune
+.DS_Store

@@ -1,0 +1,111 @@
+package x11
+
+import (
+	"unicode"
+
+	"github.com/jezek/xgb"
+	"github.com/jezek/xgb/xproto"
+)
+
+// keymap turns key codes into names and text using the server's own layout.
+type keymap struct {
+	first byte
+	per   int
+	syms  []xproto.Keysym
+}
+
+func (k *keymap) load(c *xgb.Conn, setup *xproto.SetupInfo) error {
+	n := byte(setup.MaxKeycode - setup.MinKeycode + 1)
+	r, err := xproto.GetKeyboardMapping(c, setup.MinKeycode, n).Reply()
+	if err != nil {
+		return err
+	}
+	k.first, k.per, k.syms = byte(setup.MinKeycode), int(r.KeysymsPerKeycode), r.Keysyms
+	return nil
+}
+
+func (k *keymap) sym(code byte, col int) xproto.Keysym {
+	i := (int(code) - int(k.first)) * k.per
+	if col >= k.per || i < 0 || i+col >= len(k.syms) {
+		return 0
+	}
+	return k.syms[i+col]
+}
+
+// lookup returns the key's DOM-style name and the text it types, which is empty for shortcuts.
+func (k *keymap) lookup(code byte, state uint16) (key, text string) {
+	shift := state&xproto.ModMaskShift != 0
+	base := k.sym(code, 0)
+	col := 0
+	if state&xproto.ModMask5 != 0 && k.sym(code, 4) != 0 {
+		col = 4 // AltGr
+	}
+	// The keypad types digits under Num Lock, and Shift inverts it.
+	if up := k.sym(code, 1); up >= 0xff80 && up <= 0xffbd {
+		shift = (state&xproto.ModMask2 != 0) != shift
+	}
+	s := k.sym(code, col)
+	if shift {
+		if up := k.sym(code, col+1); up != 0 {
+			s = up
+		}
+	}
+	if name, ok := named[s]; ok {
+		if name == " " {
+			return name, plain(" ", state)
+		}
+		return name, ""
+	}
+	r := symRune(s)
+	if r == 0 {
+		return "", ""
+	}
+	if state&xproto.ModMaskLock != 0 && unicode.IsLetter(r) {
+		if shift {
+			r = unicode.ToLower(r)
+		} else {
+			r = unicode.ToUpper(r)
+		}
+	}
+	// A shortcut goes by the key's unshifted letter, whatever Shift or Caps Lock make of it.
+	if state&(xproto.ModMaskControl|xproto.ModMask1|xproto.ModMask4) != 0 {
+		if b := symRune(base); b != 0 {
+			return string(unicode.ToLower(b)), ""
+		}
+	}
+	return string(r), plain(string(r), state)
+}
+
+func plain(s string, state uint16) string {
+	if state&(xproto.ModMaskControl|xproto.ModMask1|xproto.ModMask4) != 0 {
+		return ""
+	}
+	return s
+}
+
+func symRune(s xproto.Keysym) rune {
+	switch {
+	case s >= 0x20 && s <= 0x7e, s >= 0xa0 && s <= 0xff:
+		return rune(s)
+	case s&0xff000000 == 0x01000000:
+		return rune(s & 0xffffff)
+	case s == 0x20ac:
+		return '€'
+	case s >= 0xffaa && s <= 0xffb9: // keypad digits and operators
+		return rune(s - 0xff80)
+	case s == 0xffbd:
+		return '='
+	}
+	return 0
+}
+
+var named = map[xproto.Keysym]string{
+	0x20: " ", 0xff08: "Backspace", 0xff09: "Tab", 0xfe20: "Tab", 0xff0d: "Enter", 0xff8d: "Enter",
+	0xff1b: "Escape", 0xffff: "Delete", 0xff9f: "Delete", 0xff63: "Insert",
+	0xff50: "Home", 0xff95: "Home", 0xff57: "End", 0xff9c: "End",
+	0xff51: "ArrowLeft", 0xff96: "ArrowLeft", 0xff52: "ArrowUp", 0xff97: "ArrowUp",
+	0xff53: "ArrowRight", 0xff98: "ArrowRight", 0xff54: "ArrowDown", 0xff99: "ArrowDown",
+	0xff55: "PageUp", 0xff9a: "PageUp", 0xff56: "PageDown", 0xff9b: "PageDown",
+	0xffbe: "F1", 0xffbf: "F2", 0xffc0: "F3", 0xffc1: "F4", 0xffc2: "F5", 0xffc3: "F6",
+	0xffc4: "F7", 0xffc5: "F8", 0xffc6: "F9", 0xffc7: "F10", 0xffc8: "F11", 0xffc9: "F12",
+}

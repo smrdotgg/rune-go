@@ -1,0 +1,211 @@
+package ui
+
+import (
+	"fmt"
+	"math"
+	"testing"
+
+	"github.com/smrdotgg/rune-go/color"
+	"github.com/smrdotgg/rune-go/motion"
+)
+
+type world struct {
+	edit    TextEdit
+	pressed int
+	n       int
+	open    bool
+	changes int
+}
+
+func run(view func(*world, *Cx) *El) *Runtime[world] {
+	rt := NewRuntime(&world{}, view, 200, 200, Env{Scale: 1})
+	rt.Frame(0)
+	return rt
+}
+
+func click(rt *Runtime[world], x, y float64) {
+	rt.PointerDown(x, y)
+	rt.PointerUp(x, y)
+	rt.Frame(0)
+}
+
+func TestNothingAnimatesOnTheFirstFrame(t *testing.T) {
+	rt := run(func(*world, *Cx) *El { return Col(Box().Size(10, 10).Fill(color.White).Transition(Fade())) })
+	if rt.Animating() {
+		t.Error("the first frame should be at rest")
+	}
+}
+
+func TestReorderingSlidesKeyedRows(t *testing.T) {
+	rt := run(func(w *world, _ *Cx) *El {
+		order := []string{"a", "b"}
+		if w.open {
+			order = []string{"b", "a"}
+		}
+		return Col(Map(order, func(_ int, k string) *El { return Box().Key(k).H(20) })...).WFull()
+	})
+	rt.Update(func(w *world, _ *Tx) { w.open = true })
+	rt.Frame(0)
+	if _, y, _, _, _ := rt.Presented("b"); y != 20 {
+		t.Errorf("b jumped to %v", y)
+	}
+	rt.Frame(0.1)
+	if _, y, _, _, _ := rt.Presented("b"); y <= 0 || y >= 20 {
+		t.Errorf("b should be on its way, not at %v", y)
+	}
+	rt.Frame(5)
+	if _, y, _, _, _ := rt.Presented("b"); y != 0 || rt.Animating() {
+		t.Errorf("b ended at %v", y)
+	}
+}
+
+func TestExitsFinishBeforeLeaving(t *testing.T) {
+	rt := run(func(w *world, _ *Cx) *El {
+		return Col(If(w.n == 0, func() *El {
+			return Box().Key("note").Size(20, 20).Fill(color.White).Transition(Fade()).OnPress(func(*Tx) { w.pressed++ })
+		}))
+	})
+	rt.Update(func(w *world, _ *Tx) { w.n = 1 })
+	rt.Frame(0)
+	rt.Frame(0.05)
+	if len(rt.Tree()) != 2 {
+		t.Fatal("the note should still be fading")
+	}
+	click(rt, 10, 10)
+	if rt.State.pressed != 0 {
+		t.Error("a leaving element took a click")
+	}
+	rt.Frame(5)
+	rt.Frame(0)
+	if len(rt.Tree()) != 1 {
+		t.Error("the note never left")
+	}
+}
+
+func TestReduceMotionLandsAtOnce(t *testing.T) {
+	rt := run(func(w *world, cx *Cx) *El {
+		cx.ReducedMotion(true)
+		return Box(Box().Key("k").Size(10, 10).Absolute(float64(w.n), 0)).Motion(motion.Slow)
+	})
+	rt.Update(func(w *world, _ *Tx) { w.n = 100 })
+	rt.Frame(0)
+	if x, _, _, _, _ := rt.Presented("k"); x != 100 {
+		t.Errorf("at %v", x)
+	}
+}
+
+func TestPressNeedsReleaseInside(t *testing.T) {
+	rt := run(func(w *world, _ *Cx) *El {
+		return Col(Box().Size(50, 50).OnPress(func(*Tx) { w.pressed++ }))
+	})
+	rt.PointerDown(10, 10)
+	rt.PointerUp(150, 150)
+	if rt.State.pressed != 0 {
+		t.Error("letting go outside should not press")
+	}
+	click(rt, 10, 10)
+	if rt.State.pressed != 1 {
+		t.Error("the click was lost")
+	}
+}
+
+func field(w *world, _ *Cx) *El {
+	return Col(TextInput(&w.edit).Key("in").W(150).H(20).OnChange(func(*Tx) { w.changes++ }))
+}
+
+func TestTextEditing(t *testing.T) {
+	rt := run(field)
+	click(rt, 5, 10)
+	rt.TypeText("hello wörld 👩‍👩‍👧")
+	key := func(k string, m Mods) { rt.Key(KeyEvent{Key: k, Mods: m}) }
+	want := func(s string) {
+		t.Helper()
+		if got := rt.State.edit.Text(); got != s {
+			t.Errorf("text is %q, want %q", got, s)
+		}
+	}
+	key("Backspace", Mods{}) // a family emoji is one character to a person
+	want("hello wörld ")
+	key("Backspace", Mods{Ctrl: true})
+	want("hello ")
+	key("z", Mods{Ctrl: true})
+	want("hello wörld ")
+	key("a", Mods{Ctrl: true})
+	key("x", Mods{Ctrl: true})
+	want("")
+	key("v", Mods{Ctrl: true})
+	key("v", Mods{Ctrl: true})
+	want("hello wörld hello wörld ")
+	key("Home", Mods{})
+	key("ArrowRight", Mods{Shift: true})
+	rt.TypeText("J")
+	want("Jello wörld hello wörld ")
+	if rt.State.changes == 0 {
+		t.Error("OnChange never ran")
+	}
+}
+
+func TestTabCyclesFocus(t *testing.T) {
+	rt := run(func(*world, *Cx) *El {
+		return Col(Box().Key("a").Size(9, 9).Focusable(), Box().Key("b").Size(9, 9).Focusable().Disabled(true), Box().Key("c").Size(9, 9).Focusable())
+	})
+	var got string
+	for range 3 {
+		rt.Key(KeyEvent{Key: "Tab"})
+		got += rt.Focused() + " "
+	}
+	if got != "#0/a #0/c #0/a " && got != "a c a " {
+		t.Errorf("focus went %q", got)
+	}
+}
+
+func TestVirtualRowsBuildOnlyWhatShows(t *testing.T) {
+	built := 0
+	rt := run(func(*world, *Cx) *El {
+		return Col(VirtualRows(100_000, 20, func(i int) string { return fmt.Sprint(i) }, func(i int) *El {
+			built++
+			return Text(fmt.Sprint("row ", i))
+		})).HFull().Scroll(ScrollSpec{})
+	})
+	if built == 0 || built > 200 {
+		t.Errorf("built %d rows", built)
+	}
+	rt.Wheel(100, 100, 0, 50_000*20)
+	for range 60 {
+		rt.Frame(1. / 60)
+	}
+	if _, _, ok := rt.Find("50003"); !ok {
+		t.Error("scrolling did not bring row 50003 in")
+	}
+}
+
+func TestScripts(t *testing.T) {
+	steps, err := parseScript([]byte(`{"events":[{"t":0.2,"type":"type","text":"hi","every":0.1},{"t":0,"type":"tap","key":"in","hold":0.05}]}`))
+	if err != nil || len(steps) != 4 || steps[0].t != 0 || math.Abs(steps[3].t-0.3) > 1e-9 {
+		t.Fatalf("%v %v", steps, err)
+	}
+	rt := run(field)
+	for _, s := range steps {
+		if err := s.run(rt.Core); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rt.State.edit.Text() != "hi" {
+		t.Errorf("typed %q", rt.State.edit.Text())
+	}
+	if _, err := parseScript([]byte(`[{"t":0,"type":"dance"}]`)); err == nil {
+		t.Error("an unknown step should be an error")
+	}
+}
+
+func BenchmarkFrame(b *testing.B) {
+	rt := run(func(*world, *Cx) *El {
+		return Col(Map(make([]int, 60), func(i, _ int) *El {
+			return Row(Text(fmt.Sprint("Row number ", i)), Box().Size(20, 10).Radius(5).Fill(color.White)).Keyf("r", i).JustifyBetween()
+		})...).WFull()
+	})
+	for b.Loop() {
+		rt.Update(func(*world, *Tx) {})
+		rt.Frame(1. / 60)
+	}
+}
