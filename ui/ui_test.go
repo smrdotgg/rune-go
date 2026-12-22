@@ -360,3 +360,16 @@ func TestTouchEditMenu(t *testing.T) {
 		t.Errorf("pasted %q", got)
 	}
 }
+
+func TestQuickSwipeKeepsItsDistance(t *testing.T) {
+	rt := NewRuntime(new(int), func(*int, *Cx) *El {
+		return Col(Box().Size(100, 5000)).Key("list").WFull().HFull().Scroll(ScrollSpec{})
+	}, 200, 300, Env{})
+	rt.Frame(0)
+	rt.TouchDown(100, 280)
+	rt.Frame(0.05)
+	rt.TouchMove(100, 80) // the first the app hears of it
+	if got := rt.lookup("list").scroll.pos[1].Value(rt.now); got != 200-touchSlop {
+		t.Errorf("a 200-point swipe scrolled %.0f", got)
+	}
+}
