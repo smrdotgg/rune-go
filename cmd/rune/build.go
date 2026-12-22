@@ -153,8 +153,15 @@ func (b *bundle) linux() (string, error) {
 }
 
 func (b *bundle) windows() (string, error) {
-	out := filepath.Join(b.out, b.name+".exe")
-	return out, goBuild(b.pkg, out, "-s -w -H=windowsgui", "GOOS=windows", "GOARCH="+b.archOr("amd64"), "CGO_ENABLED=0")
+	out, arch := filepath.Join(b.out, b.name+".exe"), b.archOr("amd64")
+	if err := goBuild(b.pkg, out, "-s -w -H=windowsgui", "GOOS=windows", "GOARCH="+arch, "CGO_ENABLED=0"); err != nil || b.icon == "" {
+		return out, err
+	}
+	img, err := b.iconImage()
+	if err != nil {
+		return "", err
+	}
+	return out, addIcon(out, img)
 }
 
 // macos makes an app that runs on both kinds of Mac unless told otherwise.

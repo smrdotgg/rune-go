@@ -53,6 +53,9 @@ func (e *Engine) rasterize(face *font.Face, id font.GID, size, sub float64, hint
 	if m, ok := e.browser.draw(uint32(id), size, sub); ok {
 		return m
 	}
+	if m := systemGlyph(face, id, size); m != nil {
+		return m
+	}
 	k := float32(size / float64(face.Upem()))
 	if m := layeredGlyph(face, id, k); m != nil {
 		return m

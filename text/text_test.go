@@ -57,3 +57,21 @@ func TestCaretAndIndexAgree(t *testing.T) {
 		}
 	}
 }
+
+func TestEmojiAreDrawn(t *testing.T) {
+	e := NewEngine()
+	if face := e.fonts.find('😀'); face == nil {
+		t.Skip("no emoji font here")
+	}
+	line := e.Layout("😀", tok.Body, Options{}, 1).Lines[0]
+	m, _ := e.Mask(line.Glyphs[0].Face, line.Glyphs[0].ID, 40, 0, false)
+	seen := 0
+	for i := 0; i+3 < len(m.RGBA); i += 4 {
+		if m.RGBA[i+3] > 200 && m.RGBA[i] > m.RGBA[i+2]+60 { // yellow
+			seen++
+		}
+	}
+	if m.W < 20 || m.H < 20 || seen < m.W*m.H/4 {
+		t.Errorf("%s draws a %d×%d emoji with %d yellow pixels", line.Glyphs[0].Face.Describe().Family, m.W, m.H, seen)
+	}
+}

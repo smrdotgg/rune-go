@@ -30,7 +30,7 @@ jobs:
       - name: Close Windows' first-run screen
         if: matrix.os == 'windows-11-arm'
         shell: pwsh
-        run: Get-Process | Where-Object { $_.Name -match 'OOBE|CloudExperienceHost|WWAHost|WebExperienceHost' } | Tee-Object -Variable p | Stop-Process -Force -ErrorAction Continue; $p; exit 0
+        run: Get-Process | Where-Object { $_.Name -match 'OOBE|CloudExperienceHost|WWAHost|WebExperienceHost|StartMenuExperienceHost|SearchHost' } | Tee-Object -Variable p | Stop-Process -Force -ErrorAction Continue; $p; exit 0
       - name: Drive a real window
         if: ${{ !cancelled() }}
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} go test -count=1 -v ./internal/smoke
