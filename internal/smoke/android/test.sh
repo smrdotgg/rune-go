@@ -52,8 +52,8 @@ shot typed
 $adb shell input keyevent KEYCODE_BACK
 closed() { ! bottom; }
 until_ok "keyboard closes" closed
-$adb shell input swipe "$(px 200)" "$(px "$top + 500")" "$(px 200)" "$(px "$top + 250")" 120
-until_ok "swipe" above top 8
+for _ in 1 2; do $adb shell input swipe "$(px 200)" "$(px "$top + 500")" "$(px 200)" "$(px "$top + 250")" 120; done
+until_ok "swipe" above top 5
 shot swiped
 $adb shell cmd uimode night yes
 until_ok "turns dark" is dark true
@@ -61,6 +61,20 @@ $adb shell settings put system accelerometer_rotation 0
 $adb shell settings put system user_rotation 1
 wide() { local s; s=$(value size); [ "${s%x*}" != "$s" ] && [ "$(echo "${s%x*}" | cut -d. -f1)" -gt "$(echo "${s#*x}" | cut -d. -f1)" ]; }
 until_ok "rotates" wide
+# The button should be drawn from one side to the other.
+blue() { # x y, in points
+  local at; at=$(($(px "$2") * $(od -An -tu4 -N4 "$shots/raw") + $(px "$1")))
+  read -r r _ b _ < <(od -An -tu1 -j $((16 + at * 4)) -N4 "$shots/raw")
+  [ "$b" -gt 180 ] && [ "$r" -lt 120 ]
+}
+drawn() {
+  local left top right _; read -r left top right _ <<< "$(value insets)"
+  $adb exec-out screencap > "$shots/raw"
+  local w; w=$(value size)
+  blue "$left + 30" "$top + 18" && blue "${w%x*} - $right - 30" "$top + 18"
+}
+until_ok "draws at the new size" drawn
+rm -f "$shots/raw"
 shot rotated
 $adb shell input keyevent KEYCODE_HOME; sleep 1
 $adb shell am start -n $id/app.rune.host.RuneActivity; sleep 1

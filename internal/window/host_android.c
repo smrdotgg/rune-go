@@ -17,6 +17,8 @@ static ANativeWindow *window;
 
 #define NATIVE(ret, name) JNIEXPORT ret JNICALL Java_app_rune_host_RuneActivity_##name
 
+static int width, height; // of the window's buffers
+
 jint JNI_OnLoad(JavaVM *v, void *reserved) {
 	vm = v;
 	return JNI_VERSION_1_6;
@@ -68,6 +70,7 @@ NATIVE(void, attach)(JNIEnv *env, jclass c, jobject a) {
 
 NATIVE(void, surface)(JNIEnv *env, jclass c, jobject s) {
 	if (window) ANativeWindow_release(window);
+	width = height = 0;
 	window = s ? ANativeWindow_fromSurface(env, s) : NULL;
 	if (window) runeExpose();
 }
@@ -129,8 +132,11 @@ char *runePaste(void) {
 
 void runePresent(const unsigned char *rgba, int w, int h, int x0, int y0, int x1, int y1) {
 	if (!window) return;
-	if (ANativeWindow_getWidth(window) != w || ANativeWindow_getHeight(window) != h || ANativeWindow_getFormat(window) != WINDOW_FORMAT_RGBA_8888)
+	if (width != w || height != h) { // the window's own size says nothing of its buffers'
 		ANativeWindow_setBuffersGeometry(window, w, h, WINDOW_FORMAT_RGBA_8888);
+		width = w;
+		height = h;
+	}
 	ANativeWindow_Buffer buf;
 	ARect r = {x0, y0, x1, y1}; // grows to whatever else this buffer is missing
 	if (ANativeWindow_lock(window, &buf, &r) != 0) return;

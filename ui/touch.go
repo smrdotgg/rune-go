@@ -117,7 +117,9 @@ func (c *Core) TouchMove(x, y float64) {
 		c.CancelPointer()
 		c.PointerLeave()
 		t.field = false
-		dx, dy = 0, 0 // start from here, not with a jump
+		// Follow from the edge of the slop. A quick finger may already be well past it.
+		past := func(d float64) float64 { return math.Copysign(max(math.Abs(d)-touchSlop, 0), d) }
+		dx, dy = past(x-t.x0), past(y-t.y0)
 	}
 	if !c.live(t.pan) {
 		t.pan = nil
